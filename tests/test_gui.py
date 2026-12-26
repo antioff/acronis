@@ -159,11 +159,12 @@ win.find.clear()
 assert win.found.isHidden()
 
 img = os.path.join(TMP, "p.img")
-ae.QFileDialog.getSaveFileName = lambda *a: (img, "")
+ae.QFileDialog.getSaveFileName = lambda *a, **k: (img, "")
 said.clear()
 win.save_image(part.data(0, ae.ROLE)["part"])
 wait()
 assert said[0][0] == ae.QMessageBox.Icon.Information and os.path.getsize(img) == part.data(0, ae.ROLE)["s"], said
+img = os.path.join(TMP, "disk.img")
 ae.QInputDialog.getItem = lambda *a: (a[3][0], True)
 said.clear()
 win.save_image()
@@ -186,7 +187,7 @@ img = victim
 said.clear()
 win.save_image(part.data(0, ae.ROLE)["part"])
 wait()
-assert "поверх самого архива" in said[0][1] and digest(victim) == sum_before, said
+assert "уже есть" in said[0][1] and digest(victim) == sum_before, said
 
 junk = os.path.join(TMP, "junk.tib")
 with open(junk, "wb") as t:

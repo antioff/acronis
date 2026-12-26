@@ -117,8 +117,6 @@ type session struct {
 	// дерево файловой копии: каталог -> содержимое. Каталог такой копии всё
 	// равно читается целиком, поэтому разбирается один раз на снимок.
 	trees map[int]map[string][]item
-	path  string
-	files []string // тома архива: писать поверх них нельзя
 	curID int
 }
 
@@ -152,7 +150,7 @@ func (s *session) open(ctx context.Context, r request) (msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.arch, s.path = arch, r.Path
+	s.arch = arch
 	if r.Password != "" {
 		s.pw = tib.StaticPassword(r.Password)
 	}
@@ -168,7 +166,6 @@ func (s *session) open(ctx context.Context, r request) (msg, error) {
 	}
 	volumes := []msg{}
 	for _, v := range rep.Volumes {
-		s.files = append(s.files, v.Path)
 		volumes = append(volumes, msg{"name": filepath.Base(v.Path), "size": v.Size})
 	}
 	snaps := []msg{}
@@ -424,14 +421,7 @@ func (s *session) image(ctx context.Context, r request) (msg, error) {
 	if !ok {
 		return nil, errors.New("not a disk image")
 	}
-	// Образ заменяет файл с тем же именем. Сам архив так затереть нельзя.
-	if to, err := os.Stat(r.Dest); err == nil {
-		for _, f := range append(s.files, s.path) {
-			if fi, err := os.Stat(f); err == nil && os.SameFile(fi, to) {
-				return nil, errors.New("the image cannot replace a volume of the archive")
-			}
-		}
-	}
+	// Существующий файл Rebuild не заменяет, поэтому архив так не затереть.
 	sum, err := ds.Rebuild(ctx, tib.RebuildOptions{Output: r.Dest, Disk: r.Disk, Partition: r.Part,
 		Jobs: runtime.GOMAXPROCS(0), Progress: s.progress})
 	if err != nil {

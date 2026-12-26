@@ -36,7 +36,7 @@ ERRORS = (  # начало или часть ответа untib -> понятн�
     ("password", "Пароль не подошёл или его формат не поддерживается."),
     ("no space left", "На диске кончилось место."),
     ("permission denied", "Нет прав на чтение архива или запись в папку."),
-    ("cannot replace a volume", "Нельзя записать образ поверх самого архива."),
+    ("refusing to overwrite", "Такой файл уже есть, программа его не заменяет. Выберите другое имя."),
 )
 
 
@@ -662,7 +662,8 @@ class Window(QMainWindow):
             _, disk, part = next(c for c in choices if c[0] == text)
         base = os.path.splitext(os.path.basename(self.path))[0] + (f"-part{part}" if part else f"-disk{disk or 1}") + ".img"
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить образ", os.path.join(self.settings.value("save_dir", ""), base),
-                                              "Образ диска (*.img);;Все файлы (*)")
+                                              "Образ диска (*.img);;Все файлы (*)",
+                                              options=QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             return
         self.start("Сохраняется образ")
