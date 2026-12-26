@@ -115,7 +115,8 @@ for system in ("windows", "linux", "macos"):
     for n in range(win.snaps.count()):
         with open(os.path.join(FIX, f"tibx-{system}-files-slice{n + 1}.manifest.json")) as f:
             entries = json.load(f)["entries"]
-        want = sorted((os.path.basename(e["path"].replace("\\", "/")), e["sha256"])
+        # обратная черта разделяет папки только в Windows, в Linux это часть имени
+        want = sorted((e["path"].replace("\\", "/" if system == "windows" else "\\").split("/")[-1], e["sha256"])
                       for e in entries if e.get("type") == "file" and "sha256" in e)
         win.snaps.setCurrentIndex(n)
         win.load_snapshot()
