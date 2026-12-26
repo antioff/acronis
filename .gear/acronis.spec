@@ -34,7 +34,7 @@
 
 Name: acronis
 Version: 0.5
-Release: alt3
+Release: alt4
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
 # untib, acronis-tib, tib-recover: MIT; klauspost/compress, golang.org/x: BSD
@@ -139,6 +139,9 @@ wait $gotest
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sun Dec 27 2026 antioff <nobody@altlinux.org> 0.5-alt4
+- README: spelling of the second name (acroafal).
+
 * Sun Dec 27 2026 antioff <nobody@altlinux.org> 0.5-alt3
 - acronis-cli: console program, a link to untib.
 
