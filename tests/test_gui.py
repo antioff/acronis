@@ -83,7 +83,7 @@ MOBILE = "tibx-arch-v2-zlib.tibx"
 said.clear()
 win.open_archive(os.path.join(FIX, MOBILE))
 wait()
-assert len(said) == 1 and "телефона" in said[0][1] and not win.info, said
+assert len(said) == 1 and "телефона" in said[0][1] and not win.tree.topLevelItemCount(), said
 stat = {}
 for name in sorted(os.listdir(FIX)):
     if not name.endswith((".tib", ".tibx")) or "killed-resumed" in name or "interrupted" in name \
