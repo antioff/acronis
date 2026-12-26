@@ -56,6 +56,8 @@ BuildRequires: e2fsprogs
 # для %%check: снятие и запись томов (helper/roundtrip_test.go)
 BuildRequires: dosfstools btrfs-progs xfsprogs ddrescue
 # ddrescue: спасение дисков; ntfs-3g и cabextract: подготовка Windows к VirtualBox
+# the import is inside try (PyQt5 in p8), rpm does not find it by itself
+Requires: python3-module-PyQt6
 Requires: icon-theme-hicolor polkit ddrescue ntfs-3g cabextract
 Provides: acronis-extract = %EVR
 Obsoletes: acronis-extract < %EVR
