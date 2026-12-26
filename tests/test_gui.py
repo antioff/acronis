@@ -11,7 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["XDG_CONFIG_HOME"] = TMP = tempfile.mkdtemp()
 sys.excepthook = lambda *a: (sys.__excepthook__(*a), os._exit(1))
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("acronis_extract", os.path.join(HERE, "../gui/acronis_extract.py"))
+spec = importlib.util.spec_from_file_location("acronis", os.path.join(HERE, "../gui/acronis.py"))
 ae = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ae)
 FIX = os.path.abspath(sys.argv[1])

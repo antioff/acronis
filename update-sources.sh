@@ -14,7 +14,7 @@ while getopts ncr: o; do
 	esac
 done
 cd "$(dirname "$(readlink -f "$0")")"
-G="$PWD" SPEC=.gear/acronis-extract.spec OLD="$(cat untib.commit)"
+G="$PWD" SPEC=.gear/acronis.spec OLD="$(cat untib.commit)"
 if [ "$COMMIT" = 1 ] && [ -n "$(git status --porcelain)" ]; then echo "есть незакоммиченные изменения" >&2; exit 1; fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/untib.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
@@ -41,7 +41,7 @@ sed -i "0,/^Release:.*/s//Release: alt$((R + 1))/" "$SPEC"
 add_changelog -e "- untib updated to $REV ($(echo "$NEW" | head -c 7))." "$SPEC"
 git add -A
 git add -f untib vendor
-[ "$COMMIT" = 1 ] || { echo "дальше: git commit, gear-create-tag, ../build-gear.sh acronis-extract"; exit 0; }
+[ "$COMMIT" = 1 ] || { echo "дальше: git commit, gear-create-tag, ../build-gear.sh acronis"; exit 0; }
 git commit -q -m "untib $REV"
 gear-create-tag
-"$G/../build-gear.sh" acronis-extract
+"$G/../build-gear.sh" acronis

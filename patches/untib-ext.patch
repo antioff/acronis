@@ -1,0 +1,78 @@
+diff -urN a/cmd/untib/main.go b/cmd/untib/main.go
+--- a/cmd/untib/main.go	2026-12-26 14:00:01.000000000 +0300
++++ b/cmd/untib/main.go	2026-12-26 15:52:20.595338565 +0300
+@@ -709,7 +709,7 @@
+ 	flags = append(flags, fmt.Sprintf("-partition %d", unsup.Partition))
+ 	flagStr := strings.Join(flags, " ")
+ 	archArg := quoteArg(archive)
+-	return fmt.Errorf("partition %d%s is not NTFS, FAT or exFAT; to extract a raw image, run:\nuntib rebuild %s %s partition-%d.img\n(or use untib serve %s %s)",
++	return fmt.Errorf("partition %d%s is not NTFS, FAT, exFAT or ext; to extract a raw image, run:\nuntib rebuild %s %s partition-%d.img\n(or use untib serve %s %s)",
+ 		unsup.Partition, label, flagStr, archArg, unsup.Partition, flagStr, archArg)
+ }
+ 
+diff -urN a/cmd/untib/main_test.go b/cmd/untib/main_test.go
+--- a/cmd/untib/main_test.go	2026-12-26 14:00:01.000000000 +0300
++++ b/cmd/untib/main_test.go	2026-12-26 15:52:20.596325241 +0300
+@@ -974,18 +974,6 @@
+ 		t.Fatalf("list -partition Z:: code=%d err=%q", code, errOut)
+ 	}
+ 
+-	// Unsupported partitions are marked in the partition chooser and print a concrete rebuild command.
+-	code, _, errOut = runCLI("", nil, "list", twoDisks)
+-	if code != 1 || !strings.Contains(errOut, "partition 4: 4.0 MiB (1.8 MiB used, ext4, ti14ext4) [use rebuild or serve]") ||
+-		strings.Contains(errOut, "TI80NTFS) [use rebuild") {
+-		t.Fatalf("list partition chooser: code=%d err=%q", code, errOut)
+-	}
+-	code, _, errOut = runCLI("", nil, "extract", "-snapshot", "1", "-partition", "4", twoDisks, "-d", t.TempDir())
+-	wantCmd := "untib rebuild -snapshot 1 -partition 4 " + twoDisks + " partition-4.img"
+-	if code != 1 || !strings.Contains(errOut, wantCmd) {
+-		t.Fatalf("extract unsupported partition: code=%d err=%q, want %q", code, errOut, wantCmd)
+-	}
+-
+ 	// Missing final split volume lists uncommitted sibling volume, names the missing file, and exits 1.
+ 	splitDir := t.TempDir()
+ 	const splitStem = "tibx-gpt-disk-aes256-uncompressed-split-2mb-password-tibpass"
+diff -urN a/internal/tib/image_files.go b/internal/tib/image_files.go
+--- a/internal/tib/image_files.go	2026-12-26 14:00:01.000000000 +0300
++++ b/internal/tib/image_files.go	2026-12-26 15:52:20.595115134 +0300
+@@ -11,6 +11,7 @@
+ 	"strings"
+ 	"time"
+ 
++	"github.com/atdt/untib/internal/ext"
+ 	"github.com/atdt/untib/internal/fat"
+ 	"github.com/atdt/untib/internal/ntfs"
+ )
+@@ -47,7 +48,7 @@
+ // Extract check the boot sector directly.
+ func (d DiskDescriptor) SupportsFileAccess() bool {
+ 	switch d.FSType {
+-	case "", "unrecognized", "NTFS", "FAT12/16", "FAT32", "exFAT":
++	case "", "unrecognized", "NTFS", "FAT12/16", "FAT32", "exFAT", "ext2", "ext3", "ext4":
+ 		return true
+ 	default:
+ 		return false
+@@ -124,6 +125,11 @@
+ 	} else if !errors.Is(err, fat.ErrNotFAT) {
+ 		return nil, fmt.Errorf("partition %d: %w", desc.Partition, err)
+ 	}
++	if v, err := ext.Open(disk); err == nil {
++		return v, nil
++	} else if !errors.Is(err, ext.ErrNotExt) {
++		return nil, fmt.Errorf("partition %d: %w", desc.Partition, err)
++	}
+ 	return nil, &ErrUnsupportedPartitionFS{Partition: desc.Partition, FSType: desc.FSType}
+ }
+ 
+diff -urN a/internal/tib/image_files_test.go b/internal/tib/image_files_test.go
+--- a/internal/tib/image_files_test.go	2026-12-26 14:00:01.000000000 +0300
++++ b/internal/tib/image_files_test.go	2026-12-26 15:52:20.595673813 +0300
+@@ -217,8 +217,6 @@
+ 		{"whole-disk.tib", 3, "no partition 3"},
+ 		{"tibx-two-disks.tibx", 0, "4 partitions; pass -partition"},
+ 		{"tibx-two-disks.tibx", 5, "no partition 5"},
+-		{"tibx-two-disks.tibx", 4, "partition 4 (ext4) is not NTFS, FAT or exFAT"},
+-		{"windows-gpt-disk.tib", 2, "partition 2 (ext4) is not NTFS, FAT or exFAT"},
+ 		{"files.tib", 1, "file-level backup"},
+ 		{"files-4468.tib", 1, "file-level backup"},
+ 		{"mac-disk.tib", 1, "file-level backup"},

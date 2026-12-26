@@ -1,9 +1,9 @@
-# Правила gear для acronis-extract (AltLinux).
+# Правила gear для acronis (AltLinux).
 # untib/   github.com/atdt/untib, коммит записан в untib.commit, без изменений;
 # vendor/  зависимости Go (go mod vendor), сборка идёт без сети;
 # gui/, helper/, data/, tests/  своё: окно, программа-помощник, меню, проверки.
 # Всё из upstream обновляет ./update-sources.sh.
-spec: .gear/acronis-extract.spec
+spec: .gear/acronis.spec
 tar: . name=@name@-@version@ exclude=.gear exclude=untib exclude=vendor
 tar: untib name=untib-@version@ base=untib
 tar: vendor name=vendor-@version@ base=vendor

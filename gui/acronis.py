@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""acronis-extract: окно для просмотра архивов Acronis (.tib, .tibx) и извлечения файлов.
+"""acronis: окно для просмотра архивов Acronis (.tib, .tibx) и извлечения файлов.
 
 Форматы разбирает библиотека untib (Go) внутри программы-помощника; окно
 общается с ней строками JSON через stdin и stdout (описание в helper/main.go).
@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QStyle, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 VERSION = "@VERSION@"
-HELPER = os.environ.get("ACRONIS_EXTRACT_HELPER", "@HELPER@")
+HELPER = os.environ.get("ACRONIS_HELPER", "@HELPER@")
 SEARCH_LIMIT = 5000
 # Двойной щелчок по таким файлам их бы запустил, а не показал.
 NO_OPEN = (".desktop", ".sh", ".exe", ".msi", ".bat", ".cmd", ".jar", ".appimage", ".run", ".py", ".pl")
@@ -134,7 +134,7 @@ class Row(QTreeWidgetItem):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("acronis-extract", "acronis-extract")
+        self.settings = QSettings("acronis", "acronis")
         self.helper = None
         self.path = ""
         self.info = {}
@@ -144,7 +144,7 @@ class Window(QMainWindow):
         self.temp = None
         self.setAcceptDrops(True)
         self.setWindowTitle("Архивы Acronis")
-        self.setWindowIcon(QIcon.fromTheme("acronis-extract"))
+        self.setWindowIcon(QIcon.fromTheme("acronis"))
         self.build()
         self.resize(1000, 650)
         if geometry := self.settings.value("geometry"):
@@ -621,7 +621,7 @@ class Window(QMainWindow):
             self.message(QMessageBox.Icon.Information, "Программы и сценарии из архива не запускаются. Извлеките файл в папку.")
             return
         if self.temp is None:
-            self.temp = tempfile.mkdtemp(prefix="acronis-extract-")
+            self.temp = tempfile.mkdtemp(prefix="acronis-")
         folder = tempfile.mkdtemp(dir=self.temp)
         self.start("Открывается файл")
 
@@ -721,9 +721,10 @@ class Window(QMainWindow):
 
     def about(self):
         self.message(QMessageBox.Icon.Information,
-                     f"acronis-extract {VERSION}\n\nПросмотр архивов Acronis (.tib, .tibx) и извлечение файлов. Архивы "
+                     f"acronis {VERSION}\n\nПросмотр архивов Acronis (.tib, .tibx) и извлечение файлов. Архивы "
                      "открываются только на чтение.\n\nФорматы разбирает untib (github.com/atdt/untib, лицензия MIT). "
-                     "Программа не связана с компанией Acronis.")
+                     "Это независимая открытая программа. Она не связана с компанией Acronis, название Acronis "
+                     "принадлежит её владельцу и указывает только на формат архивов.")
 
     def closeEvent(self, e):
         if self.busy and QMessageBox.question(self, "Архивы Acronis", f"{self.busy}: работа не закончена. Прервать и выйти?") \
@@ -741,14 +742,14 @@ class Window(QMainWindow):
 
 def main():
     if "--version" in sys.argv[1:]:
-        print("acronis-extract", VERSION)
+        print("acronis", VERSION)
         return 0
     if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
-        print("Запуск: acronis-extract [АРХИВ.tib | АРХИВ.tibx]\nБез окна: untib info|list|extract|rebuild|verify, см. untib -h")
+        print("Запуск: acronis [АРХИВ.tib | АРХИВ.tibx]\nБез окна: untib info|list|extract|rebuild|verify, см. untib -h")
         return 0
     app = QApplication(sys.argv)
-    app.setApplicationName("acronis-extract")
-    app.setDesktopFileName("acronis-extract")
+    app.setApplicationName("acronis")
+    app.setDesktopFileName("acronis")
     QLocale.setDefault(QLocale(QLocale.Language.Russian, QLocale.Country.Russia))
     window = Window()
     window.show()
