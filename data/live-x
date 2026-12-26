@@ -1,0 +1,13 @@
+#!/bin/sh
+# Сеанс X для пункта загрузочного меню ISO: только эта программа, без рабочего
+# стола (хватает небольшой памяти). Запуск: xinit /usr/libexec/acronis/live-x -- :0 vt1
+setxkbmap -layout us,ru -option grp:alt_shift_toggle 2>/dev/null
+xset s off -dpms 2>/dev/null
+xsetroot -solid '#3a6ea5' 2>/dev/null
+openbox &
+export QT_X11_NO_MITSHM=1 LANG=ru_RU.UTF-8
+# Закрытое окно открывается снова: выйти можно кнопками «Перезагрузить» и «Выключить».
+while :; do
+	acronis --live
+	sleep 1
+done

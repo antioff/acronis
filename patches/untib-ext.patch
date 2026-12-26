@@ -1,6 +1,6 @@
 diff -urN a/cmd/untib/main.go b/cmd/untib/main.go
---- a/cmd/untib/main.go	2026-12-26 14:00:01.000000000 +0300
-+++ b/cmd/untib/main.go	2026-12-26 15:52:20.595338565 +0300
+--- a/cmd/untib/main.go	2026-12-26 16:48:50.900249699 +0300
++++ b/cmd/untib/main.go	2026-12-26 16:48:51.171569214 +0300
 @@ -709,7 +709,7 @@
  	flags = append(flags, fmt.Sprintf("-partition %d", unsup.Partition))
  	flagStr := strings.Join(flags, " ")
@@ -11,8 +11,8 @@ diff -urN a/cmd/untib/main.go b/cmd/untib/main.go
  }
  
 diff -urN a/cmd/untib/main_test.go b/cmd/untib/main_test.go
---- a/cmd/untib/main_test.go	2026-12-26 14:00:01.000000000 +0300
-+++ b/cmd/untib/main_test.go	2026-12-26 15:52:20.596325241 +0300
+--- a/cmd/untib/main_test.go	2026-12-26 16:48:50.901314440 +0300
++++ b/cmd/untib/main_test.go	2026-12-26 16:48:51.171761119 +0300
 @@ -974,18 +974,6 @@
  		t.Fatalf("list -partition Z:: code=%d err=%q", code, errOut)
  	}
@@ -33,8 +33,8 @@ diff -urN a/cmd/untib/main_test.go b/cmd/untib/main_test.go
  	splitDir := t.TempDir()
  	const splitStem = "tibx-gpt-disk-aes256-uncompressed-split-2mb-password-tibpass"
 diff -urN a/internal/tib/image_files.go b/internal/tib/image_files.go
---- a/internal/tib/image_files.go	2026-12-26 14:00:01.000000000 +0300
-+++ b/internal/tib/image_files.go	2026-12-26 15:52:20.595115134 +0300
+--- a/internal/tib/image_files.go	2026-12-26 16:48:51.048696932 +0300
++++ b/internal/tib/image_files.go	2026-12-26 16:48:51.185152775 +0300
 @@ -11,6 +11,7 @@
  	"strings"
  	"time"
@@ -52,7 +52,7 @@ diff -urN a/internal/tib/image_files.go b/internal/tib/image_files.go
  		return true
  	default:
  		return false
-@@ -124,6 +125,11 @@
+@@ -124,9 +125,20 @@
  	} else if !errors.Is(err, fat.ErrNotFAT) {
  		return nil, fmt.Errorf("partition %d: %w", desc.Partition, err)
  	}
@@ -61,12 +61,21 @@ diff -urN a/internal/tib/image_files.go b/internal/tib/image_files.go
 +	} else if !errors.Is(err, ext.ErrNotExt) {
 +		return nil, fmt.Errorf("partition %d: %w", desc.Partition, err)
 +	}
++	if OpenOtherFS != nil {
++		return OpenOtherFS(desc, disk, disk.Size())
++	}
  	return nil, &ErrUnsupportedPartitionFS{Partition: desc.Partition, FSType: desc.FSType}
  }
  
++// OpenOtherFS, if set, opens filesystems that this package cannot read.
++var OpenOtherFS func(desc DiskDescriptor, disk io.ReaderAt, size int64) (fs.FS, error)
++
+ // walkImage calls visit for everything below dir, folders before their
+ // contents, until visit returns false or ctx is done. It reads only folders that
+ // patterns reaches. It passes the errors of folders to fail and continues with the
 diff -urN a/internal/tib/image_files_test.go b/internal/tib/image_files_test.go
---- a/internal/tib/image_files_test.go	2026-12-26 14:00:01.000000000 +0300
-+++ b/internal/tib/image_files_test.go	2026-12-26 15:52:20.595673813 +0300
+--- a/internal/tib/image_files_test.go	2026-12-26 16:48:51.049055628 +0300
++++ b/internal/tib/image_files_test.go	2026-12-26 16:48:51.172009839 +0300
 @@ -217,8 +217,6 @@
  		{"whole-disk.tib", 3, "no partition 3"},
  		{"tibx-two-disks.tibx", 0, "4 partitions; pass -partition"},

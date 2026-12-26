@@ -7,7 +7,6 @@ package tibw
 
 import (
 	"bytes"
-	"compress/zlib"
 	"context"
 	"crypto/md5"
 	"encoding/binary"
@@ -23,6 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
+
+	"github.com/klauspost/compress/zlib"
 
 	"github.com/atdt/untib/internal/used"
 )

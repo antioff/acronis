@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.altlinux.acronis.helper">
+    <description>Read and write disks in the acronis program</description>
+    <description xml:lang="ru">Чтение и запись дисков в программе acronis</description>
+    <message>Authentication is required to work with disks</message>
+    <message xml:lang="ru">Для работы с дисками нужны права администратора</message>
+    <icon_name>acronis</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@HELPER@</annotate>
+  </action>
+</policyconfig>

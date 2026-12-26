@@ -53,6 +53,7 @@ type FS struct {
 	inodeSize  int64
 	descSize   int64
 	metaBG     bool
+	shift      uint64
 	dirs       map[uint32][]dirEntry // прочитанные каталоги
 }
 
@@ -112,6 +113,9 @@ func Open(r io.ReaderAt) (*FS, error) {
 		return nil, errors.New("invalid ext superblock")
 	}
 	v.blockSize = 1024 << logBlock
+	if v.blockSize == 1024 && v.firstBlock == 0 {
+		v.shift = 1 // bigalloc: суперблок лежит в первом блоке, а группа начинается с нулевого
+	}
 	return v, nil
 }
 
@@ -119,7 +123,7 @@ func Open(r io.ReaderAt) (*FS, error) {
 func (v *FS) descOffset(group uint32) int64 {
 	perBlock := uint32(v.blockSize / v.descSize)
 	block := group / perBlock
-	base := v.firstBlock + 1 + uint64(block)
+	base := v.firstBlock + 1 + v.shift + uint64(block)
 	if v.metaBG && block >= v.firstMeta {
 		// Описатели лежат в начале первой группы своей метагруппы, после копии
 		// суперблока, если она там есть.
@@ -127,6 +131,9 @@ func (v *FS) descOffset(group uint32) int64 {
 		base = v.firstBlock + uint64(first)*uint64(v.blocksPerG)
 		if hasSuper(first) {
 			base++
+		}
+		if first == 0 {
+			base += v.shift
 		}
 	}
 	return int64(base)*v.blockSize + int64(group%perBlock)*v.descSize

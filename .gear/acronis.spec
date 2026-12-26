@@ -7,7 +7,8 @@
 # and all detailed comments in Russian follow below it. Do not shorten it
 # and do not put Russian text above the line of dashes.
 #
-# Package summary: a PyQt6 window that opens Acronis True Image and Acronis
+# Package summary: a window (PyQt6) that takes disks into .tib archives,
+# writes archives back to disks, opens Acronis True Image and Acronis
 # Cyber Protect archives read-only, shows the files of every backup in the
 # chain, searches, extracts files and folders, saves a disk or a partition
 # as a raw image and verifies checksums. The formats are read by untib
@@ -29,10 +30,10 @@
 # До 0.2 пакет назывался acronis-extract.
 
 Name: acronis
-Version: 0.2
+Version: 0.3
 Release: alt1
-Summary: Viewer and extractor of Acronis archives (.tib, .tibx)
-Summary(ru_RU.UTF-8): Просмотр архивов Acronis (.tib, .tibx) и извлечение файлов
+Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
+Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
 # untib, acronis-tib, tib-recover: MIT; klauspost/compress, golang.org/x: BSD
 License: MIT and BSD-3-Clause and Apache-2.0
 Group: Archiving/Backup
@@ -49,26 +50,31 @@ BuildRequires: golang
 BuildRequires: python3-module-PyQt6 fonts-ttf-dejavu
 # для %%check: тома ext2/3/4 создаются mke2fs и сверяются с исходными файлами
 BuildRequires: e2fsprogs
-Requires: icon-theme-hicolor
+# для %%check: снятие и запись томов (helper/roundtrip_test.go)
+BuildRequires: dosfstools btrfs-progs xfsprogs
+Requires: icon-theme-hicolor polkit
 Provides: acronis-extract = %EVR
 Obsoletes: acronis-extract < %EVR
 
 %description
-A window for Acronis backup archives (.tib and .tibx). It shows the files of
-file-level backups and of NTFS, FAT, exFAT and ext2/3/4 partitions in disk images, for
-every backup in an incremental chain, extracts files and folders, saves a disk
-or a partition as a raw image and verifies the archive. Split and encrypted
-archives are supported. Archives are opened read-only. The command line tool
-untib is included. This is an independent open source program, it is not
+Takes disks and partitions into Acronis .tib archives, writes archives back to
+a disk so that the computer boots from it, and shows and extracts files from
+.tib and .tibx archives. Only used space is stored for FAT, exFAT, NTFS,
+ext2/3/4, XFS, Btrfs, F2FS, ReiserFS, JFS, HFS+, swap, also inside LVM and
+RAID 1; other volumes are copied sector by sector. Archives open in Acronis
+True Image 2020. Split and encrypted archives can be read. The command line
+tool untib is included. This is an independent open source program, it is not
 affiliated with Acronis.
 
 %description -l ru_RU.UTF-8
-Окно для резервных копий Acronis (.tib и .tibx). Показывает файлы в копиях
-файлов и папок и в образах дисков (разделы NTFS, FAT, exFAT, ext2/3/4) для каждой копии
-в цепочке, извлекает файлы и папки, сохраняет диск или раздел в файл образа,
-проверяет архив. Понимает архивы из нескольких частей и зашифрованные (нужен
-пароль). Архивы открываются только на чтение. В пакете есть и команда untib.
-Это независимая открытая программа, с компанией Acronis она не связана.
+Снимает диски и разделы в архивы Acronis .tib, записывает архивы обратно на
+диск, чтобы компьютер с него загрузился, показывает и извлекает файлы из
+архивов .tib и .tibx. С томов FAT, exFAT, NTFS, ext2/3/4, XFS, Btrfs, F2FS,
+ReiserFS, JFS, HFS+, swap, в том числе внутри LVM и RAID 1, берётся только
+занятое место, остальные тома копируются посекторно. Архивы открываются в
+Acronis True Image 2020. Читаются архивы из нескольких частей и зашифрованные.
+В пакете есть и команда untib. Это независимая открытая программа, с
+компанией Acronis она не связана.
 
 %prep
 %setup -a1 -a2
@@ -77,7 +83,7 @@ mkdir untib/cmd/acronis-helper
 cp helper/*.go untib/cmd/acronis-helper/
 cp -r ext used tibw untib/internal/
 patch -d untib -p1 < patches/untib-ext.patch
-sed -i 's|@VERSION@|%version|; s|@HELPER@|%_libexecdir/%name/helper|' gui/acronis.py
+sed -i 's|@VERSION@|%version|; s|@HELPER@|%_libexecdir/%name/helper|' gui/acronis.py data/*.policy
 
 %build
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local
@@ -93,6 +99,8 @@ install -Dpm755 gui/acronis.py %buildroot%_bindir/%name
 install -Dpm644 data/%name.desktop %buildroot%_desktopdir/%name.desktop
 install -Dpm644 data/%name.xml %buildroot%_datadir/mime/packages/%name.xml
 install -Dpm644 data/%name.svg %buildroot%_iconsdir/hicolor/scalable/apps/%name.svg
+install -Dpm755 data/live-x %buildroot%_libexecdir/%name/live-x
+install -Dpm644 data/org.altlinux.acronis.policy %buildroot%_datadir/polkit-1/actions/org.altlinux.acronis.policy
 cp -p untib/LICENSE LICENSE.untib
 cp -p untib/NOTICE NOTICE.untib
 
@@ -112,9 +120,17 @@ wait $gotest
 %_libexecdir/%name
 %_desktopdir/%name.desktop
 %_datadir/mime/packages/%name.xml
+%_datadir/polkit-1/actions/org.altlinux.acronis.policy
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.3-alt1
+- Disks and partitions can be taken into .tib archives and written back.
+- Files on XFS, Btrfs, F2FS, ReiserFS, JFS, HFS+, ZFS volumes and inside LVM
+  and RAID 1 can be viewed and extracted (needs root).
+- A disk can be copied straight to another disk.
+- The window also works with PyQt5 and Python 3.5 (ALT p8).
+
 * Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.2-alt1
 - Renamed from acronis-extract.
 - Files on ext2, ext3 and ext4 partitions of disk images can be viewed and

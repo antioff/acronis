@@ -87,7 +87,7 @@ assert len(said) == 1 and "телефона" in said[0][1] and not win.tree.topL
 stat = {}
 for name in sorted(os.listdir(FIX)):
     if not name.endswith((".tib", ".tibx")) or "killed-resumed" in name or "interrupted" in name \
-            or name == MOBILE:
+            or name == MOBILE or os.environ.get("ACRONIS_QUICK"):
         continue
     asked.clear()
     open_ok(name)
@@ -101,19 +101,19 @@ for name in sorted(os.listdir(FIX)):
             children(win.tree.topLevelItem(i))
         if win.a_all.isEnabled():
             dest, (icon, text, details) = extract(win.extract_all)
-            assert icon == ae.QMessageBox.Icon.Information, (name, n, text, details[:5])
+            assert icon == ae.QMessageBox.Information, (name, n, text, details[:5])
             count += len(contents(dest))
     stat[name] = (win.snaps.count(), len(win.disks), count)
-    print(f"{name}: копий {stat[name][0]}, разделов {stat[name][1]}, извлечено файлов {count}"
+    print("{}: копий {}, разделов {}, извлечено файлов {}".format(name, stat[name][0], stat[name][1], count)
           + (", с паролем" if asked else ""))
 print("архивов проверено:", len(stat))
-assert len(stat) > 80 and any(n for _, _, n in stat.values())
+assert os.environ.get("ACRONIS_QUICK") or len(stat) > 80 and any(n for _, _, n in stat.values())
 
 # 2. Содержимое файлов .tibx совпадает с записанными при создании архива суммами.
 for system in ("windows", "linux", "macos"):
-    open_ok(f"tibx-{system}-files.tibx")
+    open_ok("tibx-{}-files.tibx".format(system))
     for n in range(win.snaps.count()):
-        with open(os.path.join(FIX, f"tibx-{system}-files-slice{n + 1}.manifest.json")) as f:
+        with open(os.path.join(FIX, "tibx-{}-files-slice{}.manifest.json".format(system, n + 1))) as f:
             entries = json.load(f)["entries"]
         # обратная черта разделяет папки только в Windows, в Linux это часть имени
         want = sorted((e["path"].replace("\\", "/" if system == "windows" else "\\").split("/")[-1], e["sha256"])
@@ -125,7 +125,7 @@ for system in ("windows", "linux", "macos"):
         got = sorted((os.path.basename(p), h) for p, h in contents(dest).items())
         missing = [w for w in want if w not in got]
         assert want and not missing, (system, n, missing[:5], got[:5])
-        print(f"tibx-{system}, копия {n + 1}: суммы {len(want)} файлов совпали")
+        print("tibx-{}, копия {}: суммы {} файлов совпали".format(system, n + 1, len(want)))
 
 # 3. Образ диска: одна папка, поиск, просмотр, образ раздела, проверка.
 open_ok("windows-whole-disk.tib")
@@ -164,20 +164,153 @@ ae.QFileDialog.getSaveFileName = lambda *a, **k: (img, "")
 said.clear()
 win.save_image(part.data(0, ae.ROLE)["part"])
 wait()
-assert said[0][0] == ae.QMessageBox.Icon.Information and os.path.getsize(img) == part.data(0, ae.ROLE)["s"], said
+assert said[0][0] == ae.QMessageBox.Information and os.path.getsize(img) == part.data(0, ae.ROLE)["s"], said
 img = os.path.join(TMP, "disk.img")
 ae.QInputDialog.getItem = lambda *a: (a[3][0], True)
 said.clear()
 win.save_image()
 wait()
-assert said[0][0] == ae.QMessageBox.Icon.Information, said
+assert said[0][0] == ae.QMessageBox.Information, said
 said.clear()
 win.verify()
 wait()
 assert said[0][1] == "Архив исправен.", said
 print("образ диска: папка, поиск, просмотр, образ и проверка в порядке")
 
-# 4. Образ нельзя записать поверх архива, чужой файл и неверный пароль дают понятный ответ.
+# 4. Диск снимается в .tib и записывается на другой диск, всё через окна. Вместо
+# дисков файлы: снятый выше образ и диск побольше с мусором.
+second = os.path.join(TMP, "second.img")
+with open(second, "wb") as f:
+    f.write(b"\xa5" * (os.path.getsize(img) + (8 << 20)))
+source = digest(img)
+os.environ["ACRONIS_TEST_DISKS"] = img + os.pathsep + second
+ae.as_root = lambda: []
+taken = os.path.join(TMP, "taken.tib")
+SHOTS = os.environ.get("ACRONIS_SHOTS")
+
+
+def dialog(kind):
+    """Дождаться окна kind на экране."""
+    end = time.time() + 30
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.005)
+        for w in app.topLevelWidgets():
+            if isinstance(w, kind) and w.isVisible():
+                return w
+    raise AssertionError("нет окна {}".format(kind))
+
+
+def shot(w, name):
+    if SHOTS:
+        w.grab().save(os.path.join(SHOTS, name + ".png"))
+
+
+def pick(w, path):
+    w.disk.setCurrentIndex(next(i for i, d in enumerate(w.disks) if d["path"] == path))
+    w.changed()
+
+
+def until(ready):
+    end = time.time() + 60
+    while not ready() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.005)
+    assert ready()
+
+
+said.clear()
+win.take_image()
+w = dialog(ae.TakeDialog)
+pick(w, img)
+until(lambda: w.scanned)
+assert not w.go.isEnabled()
+w.path.setText(taken)
+assert w.go.isEnabled() and len(w.rows()) == len(win.disks), (w.go.isEnabled(), [r.text(1) for r in w.rows()], win.disks)
+shot(w, "take")
+w.accept()
+until(lambda: said)
+wait()
+assert "Архив проверен, он исправен" in said[0][1] and os.path.getsize(taken) < os.path.getsize(img) // 2, said
+
+win.open_archive(taken)
+wait()
+assert win.info and len(win.disks) == len(w.rows())
+first, _ = extract(win.extract_all)
+boxes = []
+
+
+def answer(box):
+    boxes.append(box.text())
+    shot(box, "confirm")
+    return answer.value
+
+
+ae.run, real_run = answer, ae.run
+for answer.value in (ae.QMessageBox.No, ae.QMessageBox.Yes):
+    said.clear()
+    before_write = digest(second)
+    win.write_disk()
+    w = dialog(ae.WriteDialog)
+    pick(w, second)
+    shot(w, "write")
+    w.accept()
+    if answer.value == ae.QMessageBox.No:
+        until(lambda: "ничего не записано" in win.status.text())
+        assert digest(second) == before_write, "диск изменён без подтверждения"
+until(lambda: said)
+wait()
+assert "Архив записан" in said[0][1], said
+assert "Проверочный диск" in boxes[0] and ae.human(os.path.getsize(second)) in boxes[0] and second in boxes[0], boxes
+
+# то же прямо с диска на диск
+third = os.path.join(TMP, "third.img")
+with open(third, "wb") as f:
+    f.write(b"\x5a" * (os.path.getsize(img) + (4 << 20)))
+os.environ["ACRONIS_TEST_DISKS"] += os.pathsep + third
+said.clear()
+win.clone_disk()
+w = dialog(ae.CloneDialog)
+pick(w, img)
+until(lambda: w.scanned)
+assert not w.go.isEnabled()
+w.target.setCurrentIndex(w.target.findData(img))
+w.refresh()
+assert not w.go.isEnabled(), "диск копируется на себя"
+w.target.setCurrentIndex(w.target.findData(third))
+w.refresh()
+assert w.go.isEnabled()
+shot(w, "clone")
+w.accept()
+until(lambda: said)
+wait()
+assert "Диск скопирован" in said[0][1] and third in boxes[-1], (said, boxes)
+ae.run = real_run
+assert digest(img) == source, "исходный диск изменился"
+
+for number, disk in enumerate((second, third)):
+    again = os.path.join(TMP, "again{}.tib".format(number))
+    said.clear()
+    win.take_image()
+    w = dialog(ae.TakeDialog)
+    pick(w, disk)
+    until(lambda: w.scanned)
+    w.path.setText(again)
+    w.accept()
+    until(lambda: said)
+    wait()
+    win.open_archive(again)
+    wait()
+    assert contents(extract(win.extract_all)[0]) == contents(first) and contents(first), "файлы на диске другие: " + disk
+shot(win, "archive")
+win.close_archive()
+win.tree.hide()
+win.hint.show()
+win.finish()
+shot(win, "start")
+print("диск снят, записан на другой и скопирован напрямую, файлы совпали")
+
+# 5. Образ нельзя записать поверх архива, чужой файл и неверный пароль дают понятный ответ.
 victim = os.path.join(TMP, "copy.tib")
 with open(os.path.join(FIX, "windows-whole-disk.tib"), "rb") as f, open(victim, "wb") as t:
     t.write(f.read())

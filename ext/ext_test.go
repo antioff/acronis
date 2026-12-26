@@ -84,6 +84,7 @@ func TestReadMke2fs(t *testing.T) {
 		{"-t", "ext4", "-b", "4096"},
 		{"-t", "ext4", "-b", "4096", "-O", "inline_data"},
 		{"-t", "ext4", "-b", "1024", "-O", "meta_bg,^resize_inode"},
+		{"-t", "ext4", "-b", "1024", "-O", "bigalloc,inline_data", "-C", "4096"},
 		{"-t", "ext4", "-b", "4096", "-O", "^64bit,^metadata_csum"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

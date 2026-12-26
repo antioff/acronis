@@ -8,7 +8,7 @@
 //	{"id":N,"ev":"error","msg":"..."} запрос не выполнен
 //
 // Запросы: open, list, search, extract, image, verify, а для дисков (disks.go)
-// disks, scan, backup, release, restore; они выполняются по
+// disks, scan, backup, release, restore, clone; они выполняются по
 // очереди. cancel прерывает текущий сразу. Конец stdin завершает программу.
 // Пароль приходит через stdin: в списке процессов его не видно.
 //
@@ -22,6 +22,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,6 +36,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/atdt/untib/internal/tib"
+	"github.com/atdt/untib/internal/used"
 )
 
 type part struct {
@@ -121,8 +125,10 @@ type session struct {
 	snaps map[int]tib.Snapshot
 	// дерево файловой копии: каталог -> содержимое. Каталог такой копии всё
 	// равно читается целиком, поэтому разбирается один раз на снимок.
-	trees map[int]map[string][]item
-	curID int
+	trees   map[int]map[string][]item
+	curID   int
+	curSnap int
+	vols    mounted // тома, которые открыло ядро
 }
 
 func (s *session) warn(m string) { send(msg{"id": s.curID, "ev": "warn", "msg": m}) }
@@ -141,6 +147,17 @@ func (s *session) snapshot(ctx context.Context, n int) (tib.Snapshot, error) {
 	return sn, err
 }
 
+// readable: ФС, файлы с которых можно показать. Остальные тома читает ядро, и
+// для этого нужны права root (mount.go).
+func readable(d tib.DiskDescriptor, name string) (files, root bool) {
+	if _, ok := mountOptions[name]; ok || name == "LVM" || name == "mdraid" {
+		if native := name == "ntfs" || name == "exfat" || strings.HasPrefix(name, "fat") || strings.HasPrefix(name, "ext"); !native {
+			return true, os.Geteuid() != 0
+		}
+	}
+	return d.SupportsFileAccess() && name == "" || name != "" && d.SupportsFileAccess() && d.FSType != "unrecognized", false
+}
+
 func descriptor(d tib.DiskDescriptor) msg {
 	return msg{"kind": d.Kind, "disk": d.Disk, "part": d.Partition, "size": d.Size, "used": d.UsedSize,
 		"fs": d.FSType, "drive": d.Drive, "label": d.DisplayLabel(), "files": d.SupportsFileAccess()}
@@ -150,6 +167,7 @@ func (s *session) open(ctx context.Context, r request) (msg, error) {
 	if s.arch != nil {
 		s.arch.Close()
 	}
+	s.vols.close()
 	*s = session{curID: s.curID, snaps: map[int]tib.Snapshot{}, trees: map[int]map[string][]item{}}
 	arch, err := tib.Open(r.Path)
 	if err != nil {
@@ -270,7 +288,16 @@ func (s *session) list(ctx context.Context, r request) (msg, error) {
 	if ds, ok := sn.(tib.DiskSnapshot); ok && r.Part == 0 {
 		parts := []msg{}
 		for _, d := range ds.Partitions() {
-			parts = append(parts, descriptor(d))
+			m := descriptor(d)
+			// Том опознаётся и по содержимому: признак в архиве есть не всегда.
+			if v, err := ds.OpenDisk(tib.DiskOptions{Partition: d.Partition}); err == nil {
+				name := used.Name(v)
+				m["files"], m["need_root"] = readable(d, name)
+				if name != "" && (d.FSType == "" || d.FSType == "unrecognized") {
+					m["fs"] = name
+				}
+			}
+			parts = append(parts, m)
 		}
 		return msg{"parts": parts}, nil
 	} else if !ok {
@@ -362,6 +389,7 @@ func (s *session) extract(ctx context.Context, r request) (msg, error) {
 	if _, err := tib.CheckDestination(r.Dest); err != nil {
 		return nil, err
 	}
+	defer giveBack(r.Dest, time.Now())
 	var sum struct{ extracted, skipped, existing, differing, failed int }
 	var bytes int64
 	files := 0
@@ -486,9 +514,13 @@ func main() {
 		}
 	}()
 	s := &session{}
+	tib.OpenOtherFS = func(d tib.DiskDescriptor, r io.ReaderAt, size int64) (fs.FS, error) {
+		return s.vols.open(fmt.Sprintf("%d/%d", s.curSnap, d.Partition), d, r, size)
+	}
+	defer s.vols.close()
 	ops := map[string]func(context.Context, request) (msg, error){
 		"open": s.open, "list": s.list, "search": s.search, "extract": s.extract, "image": s.image, "verify": s.verify,
-		"disks": s.disks, "scan": s.scan, "backup": s.backup, "release": s.release, "restore": s.restore,
+		"disks": s.disks, "scan": s.scan, "backup": s.backup, "release": s.release, "restore": s.restore, "clone": s.clone, "stores": s.stores, "mount": s.mount,
 	}
 	for r := range requests {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -498,7 +530,7 @@ func main() {
 		}
 		stop = cancel
 		mu.Unlock()
-		s.curID = r.ID
+		s.curID, s.curSnap = r.ID, r.Snapshot
 		var res msg
 		err := errors.New("unknown request " + r.Op)
 		if op := ops[r.Op]; op != nil {
@@ -511,9 +543,12 @@ func main() {
 			send(msg{"id": r.ID, "ev": "error", "msg": "cancelled", "cancelled": true})
 		case err != nil:
 			m := msg{"id": r.ID, "ev": "error", "msg": err.Error()}
-			var fs *tib.ErrUnsupportedPartitionFS
-			if errors.As(err, &fs) {
-				m["unsupported_fs"] = fs.FSType
+			var bad *tib.ErrUnsupportedPartitionFS
+			if errors.As(err, &bad) {
+				m["unsupported_fs"] = bad.FSType
+			}
+			if errors.Is(err, errNeedRoot) {
+				m["need_root"] = true
 			}
 			send(m)
 		default:

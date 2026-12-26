@@ -221,3 +221,19 @@ func moveGPT(src io.ReaderAt, dst io.WriterAt, d *used.Disk, sectors int64) erro
 	}
 	return write(1, sectors-1, 2)
 }
+
+// Source читает диск, заменяя нечитаемые секторы нулями и считая их.
+type Source struct{ r reader }
+
+func NewSource(r io.ReaderAt, sector int64) *Source {
+	return &Source{reader{r: r, sector: sector}}
+}
+
+func (s *Source) ReadAt(p []byte, off int64) (int, error) {
+	if err := s.r.read(p, off); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (s *Source) Bad() (int64, []int64) { return s.r.bad.Load(), s.r.list }

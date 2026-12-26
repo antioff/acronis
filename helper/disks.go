@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -107,10 +108,7 @@ func diskModel(name string) string {
 
 func (s *session) disks(context.Context, request) (msg, error) {
 	list := []msg{}
-	entries, err := os.ReadDir("/sys/block")
-	if err != nil {
-		return nil, err
-	}
+	entries, _ := os.ReadDir("/sys/block")
 	for _, e := range entries {
 		n := e.Name()
 		if size := sysNum(n, "size"); size == 0 || slices.ContainsFunc([]string{"ram", "zram", "loop", "fd", "sr", "dm-", "md", "nbd"},
@@ -128,6 +126,13 @@ func (s *session) disks(context.Context, request) (msg, error) {
 		list = append(list, msg{"path": "/dev/" + n, "model": diskModel(n), "size": sysNum(n, "size") * 512,
 			"serial": sys(n, "device", "serial"), "ro": sys(n, "ro") == "1", "removable": sys(n, "removable") == "1",
 			"usb": usb(n), "parts": parts})
+	}
+	// Для проверок: файлы образов вместо дисков.
+	for _, f := range filepath.SplitList(os.Getenv("ACRONIS_TEST_DISKS")) {
+		if st, err := os.Stat(f); err == nil {
+			list = append(list, msg{"path": f, "model": "Проверочный диск", "size": st.Size(), "serial": "", "ro": false, "removable": false,
+				"usb": false, "parts": []msg{{"name": filepath.Base(f), "num": 0, "mounts": nil, "busy": nil}}})
+		}
 	}
 	return msg{"disks": list, "root": os.Geteuid() == 0}, nil
 }
@@ -239,27 +244,23 @@ func (s *session) backup(ctx context.Context, r request) (msg, error) {
 	model := "disk image"
 	if d.block {
 		model = diskModel(d.name)
-		for _, p := range t.Parts {
-			dir := []string{d.name}
-			if p.Num > 0 {
-				dir = append(dir, partName(d.name, p.Num))
-			}
-			m, busy := uses(partName(d.name, p.Num), dir...)
-			// Подключённый для записи том меняется во время чтения.
-			for _, x := range m {
-				if !x.RO {
-					busy = append(busy, x.Dir)
+		if err := idle(d.name, t.Parts); err != nil {
+			return nil, err
+		}
+	}
+	if d.block {
+		if names := append(partNames(d.name), d.name); lies(r.Dest, names) {
+			for _, p := range t.Parts {
+				if lies(r.Dest, []string{partName(d.name, p.Num)}) {
+					return nil, errors.New("архив нельзя писать на раздел, который снимается")
 				}
-			}
-			if len(busy) > 0 {
-				return nil, fmt.Errorf("раздел %d используется: %s", p.Num, strings.Join(busy, ", "))
 			}
 		}
 	}
 	t.ScanParts(d)
 	split := int64(0)
-	var fs unix.Statfs_t
-	if unix.Statfs(filepath.Dir(r.Dest), &fs) == nil && fs.Type == 0x4d44 {
+	var st unix.Statfs_t
+	if unix.Statfs(filepath.Dir(r.Dest), &st) == nil && st.Type == 0x4d44 {
 		split = tibw.MaxFAT
 	}
 	if r.Split > 0 {
@@ -269,7 +270,7 @@ func (s *session) backup(ctx context.Context, r request) (msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	if uid, err := strconv.Atoi(os.Getenv("PKEXEC_UID")); err == nil {
+	if uid := caller(); uid > 0 {
 		for _, f := range sum.Files {
 			os.Lchown(f, uid, -1)
 		}
@@ -277,25 +278,70 @@ func (s *session) backup(ctx context.Context, r request) (msg, error) {
 	return msg{"files": sum.Files, "read": sum.Read, "written": sum.Written, "bad": sum.BadSectors, "bad_list": sum.Bad}, nil
 }
 
-// release отключает всё, что подключено с диска path, кроме самой системы.
+// systemDirs: без этих папок система работать не сможет, их диск не отключается.
+var systemDirs = []string{"/", "/usr", "/var", "/home", "/boot", "/boot/efi", "/etc", "/opt", "/tmp"}
+
+// lies сообщает, лежит ли файл path на одном из разделов names.
+func lies(path string, names []string) bool {
+	best, dev := "", ""
+	for d, list := range mounts() {
+		for _, m := range list {
+			if (path == m.Dir || strings.HasPrefix(path, strings.TrimSuffix(m.Dir, "/")+"/")) && len(m.Dir) >= len(best) {
+				best, dev = m.Dir, d
+			}
+		}
+	}
+	for _, n := range names {
+		if b, err := os.ReadFile("/sys/class/block/" + n + "/dev"); err == nil && strings.TrimSpace(string(b)) == dev {
+			return true
+		}
+	}
+	return false
+}
+
+// release отключает разделы parts диска path (пусто: все). dest: архив, который
+// сейчас пишется или читается, на этих разделах он лежать не может.
 func (s *session) release(_ context.Context, r request) (msg, error) {
 	name := filepath.Base(r.Path)
-	left := []string{}
-	for _, p := range append(partNames(name), name) {
-		dir := []string{name}
-		if p != name {
-			dir = append(dir, p)
+	names := []string{}
+	if len(r.Parts) == 0 || slices.Contains(r.Parts, 0) {
+		names = append(partNames(name), name)
+	} else {
+		for _, n := range r.Parts {
+			names = append(names, partName(name, n))
 		}
-		m, _ := uses(p, dir...)
+	}
+	if r.Dest != "" && lies(r.Dest, names) {
+		return nil, errors.New("архив лежит на этом же диске, выберите для него другой")
+	}
+	dir := func(p string) []string {
+		if p == name {
+			return []string{name}
+		}
+		return []string{name, p}
+	}
+	left := []string{}
+	for _, p := range names {
+		m, _ := uses(p, dir(p)...)
+		for _, x := range m {
+			if slices.Contains(systemDirs, x.Dir) {
+				left = append(left, x.Dir)
+			}
+		}
+	}
+	if len(left) > 0 {
+		return msg{"left": left}, nil
+	}
+	for _, p := range names {
+		m, _ := uses(p, dir(p)...)
 		for _, x := range slices.Backward(m) {
-			if x.Dir == "/" || unix.Unmount(x.Dir, unix.UMOUNT_NOFOLLOW) != nil {
+			if unix.Unmount(x.Dir, unix.UMOUNT_NOFOLLOW) != nil {
 				left = append(left, x.Dir)
 			}
 		}
 		swapoff("/dev/" + p)
-		if _, busy := uses(p, dir...); len(busy) > 0 {
-			left = append(left, busy...)
-		}
+		_, busy := uses(p, dir(p)...)
+		left = append(left, busy...)
 	}
 	return msg{"left": left}, nil
 }
@@ -321,19 +367,11 @@ func (s *session) restore(ctx context.Context, r request) (msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	// O_EXCL: ядро не отдаст диск, с которого что-то подключено.
-	d, err := openDevice(r.Dest, os.O_RDWR|os.O_EXCL)
-	if errors.Is(err, unix.EBUSY) {
-		return nil, fmt.Errorf("диск %s занят: с него что-то подключено", r.Dest)
-	} else if err != nil {
+	d, err := openTarget(r)
+	if err != nil {
 		return nil, err
 	}
 	defer d.Close()
-	if d.block {
-		if have := fmt.Sprintf("%s|%d", diskModel(d.name), d.sector*d.sectors); have != r.Confirm {
-			return nil, fmt.Errorf("диск %s не тот, что был подтверждён", r.Dest)
-		}
-	}
 	sector := d.sector
 	parts := ds.Partitions()
 	for _, p := range parts {
@@ -358,9 +396,97 @@ func (s *session) restore(ctx context.Context, r request) (msg, error) {
 			missing = append(missing, p.Num)
 		}
 	}
-	start := time.Now()
+	notes, err := s.write(ctx, src, t, d, sector, present)
+	if err != nil {
+		return nil, err
+	}
+	return msg{"missing": missing, "notes": notes, "bad": 0}, nil
+}
+
+// clone копирует диск path прямо на диск dest, без архива.
+func (s *session) clone(ctx context.Context, r request) (msg, error) {
+	src, err := openDevice(r.Path, os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	if a, err := src.Stat(); err != nil {
+		return nil, err
+	} else if b, err := os.Stat(r.Dest); err != nil {
+		return nil, err
+	} else if os.SameFile(a, b) {
+		return nil, errors.New("диск нельзя копировать на самого себя")
+	}
+	t, err := used.ReadTable(src, src.sector, src.sectors)
+	if err != nil {
+		return nil, err
+	}
+	if src.block {
+		if err := idle(src.name, t.Parts); err != nil {
+			return nil, err
+		}
+	}
+	t.ScanParts(src)
+	d, err := openTarget(r)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	if d.block && d.sector != src.sector {
+		return nil, fmt.Errorf("у исходного диска сектор %d байт, у нового %d: система с него не загрузится", src.sector, d.sector)
+	}
+	from := tibw.NewSource(src, src.sector)
+	notes, err := s.write(ctx, from, t, d, src.sector, func(int64) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	bad, list := from.Bad()
+	return msg{"missing": []int{}, "notes": notes, "bad": bad, "bad_list": list}, nil
+}
+
+// openTarget открывает для записи диск dest, если это тот диск, который
+// подтвердил пользователь.
+func openTarget(r request) (*device, error) {
+	// O_EXCL: ядро не отдаст диск, с которого что-то подключено.
+	d, err := openDevice(r.Dest, os.O_RDWR|os.O_EXCL)
+	if errors.Is(err, unix.EBUSY) {
+		return nil, fmt.Errorf("диск %s занят: с него что-то подключено", r.Dest)
+	} else if err != nil {
+		return nil, err
+	}
+	if d.block {
+		if have := fmt.Sprintf("%s|%d", diskModel(d.name), d.sector*d.sectors); have != r.Confirm {
+			d.Close()
+			return nil, fmt.Errorf("диск %s не тот, что был подтверждён", r.Dest)
+		}
+	}
+	return d, nil
+}
+
+// idle: разделы parts диска disk никто не меняет, пока они читаются.
+func idle(disk string, parts []used.Part) error {
+	for _, p := range parts {
+		dir := []string{disk}
+		if p.Num > 0 {
+			dir = append(dir, partName(disk, p.Num))
+		}
+		m, busy := uses(partName(disk, p.Num), dir...)
+		for _, x := range m { // подключённый для записи том меняется во время чтения
+			if !x.RO {
+				busy = append(busy, x.Dir)
+			}
+		}
+		if len(busy) > 0 {
+			return fmt.Errorf("раздел %d используется: %s", p.Num, strings.Join(busy, ", "))
+		}
+	}
+	return nil
+}
+
+// write записывает диск src с таблицей t на d и готовит его к загрузке.
+func (s *session) write(ctx context.Context, src io.ReaderAt, t *used.Disk, d *device, sector int64, present func(int64) bool) ([]string, error) {
 	last := time.Time{}
-	err = tibw.Restore(ctx, src, t, d, d.sectors*d.sector/sector, runtime.GOMAXPROCS(0), present, func(done, total int64) {
+	err := tibw.Restore(ctx, src, t, d, d.sectors*d.sector/sector, runtime.GOMAXPROCS(0), present, func(done, total int64) {
 		if time.Since(last) > 200*time.Millisecond {
 			last = time.Now()
 			s.bytes(done, total, 0)
@@ -383,7 +509,7 @@ func (s *session) restore(ctx context.Context, r request) (msg, error) {
 			notes = append(notes, fixESP(d.name, t)...)
 		}
 	}
-	return msg{"missing": missing, "notes": notes, "seconds": int(time.Since(start).Seconds())}, nil
+	return notes, nil
 }
 
 // fixESP: на другом компьютере в UEFI нет записи о загрузчике, и он ищет
@@ -463,3 +589,28 @@ func fallback(esp string) (string, error) {
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// caller: пользователь, который запустил помощника через pkexec или sudo.
+func caller() int {
+	for _, k := range []string{"PKEXEC_UID", "SUDO_UID"} {
+		if n, err := strconv.Atoi(os.Getenv(k)); err == nil {
+			return n
+		}
+	}
+	return -1
+}
+
+// giveBack отдаёт пользователю то, что root извлёк в папку dir после start.
+func giveBack(dir string, start time.Time) {
+	uid := caller()
+	if uid <= 0 || os.Geteuid() != 0 {
+		return
+	}
+	filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		var st unix.Stat_t
+		if err == nil && unix.Lstat(p, &st) == nil && st.Uid == 0 && !time.Unix(st.Ctim.Unix()).Before(start.Truncate(time.Second)) {
+			os.Lchown(p, uid, -1)
+		}
+		return nil
+	})
+}
