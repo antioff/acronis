@@ -105,6 +105,7 @@ cp -p untib/LICENSE LICENSE.untib
 cp -p untib/NOTICE NOTICE.untib
 
 %check
+export PATH=$PATH:/sbin:/usr/sbin
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local
 export GOCACHE=$PWD/.gocache GOPATH=$PWD/.gopath
 # проверки untib и окна независимы и идут одновременно
