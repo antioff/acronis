@@ -29,8 +29,8 @@ ExclusiveArch: %ix86
 
 BuildRequires(pre): rpm-build-python3
 # для %%check: окно проверяется без экрана
-BuildRequires: python3-module-PyQt5 fonts-ttf-dejavu
-Requires: python3-module-PyQt5 icon-theme-hicolor polkit
+BuildRequires: python3-module-PyQt5 fonts-ttf-dejavu ddrescue
+Requires: python3-module-PyQt5 icon-theme-hicolor polkit ddrescue ntfs-3g cabextract
 
 %description
 Takes disks and partitions into Acronis .tib archives, writes archives back to

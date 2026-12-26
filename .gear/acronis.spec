@@ -30,7 +30,7 @@
 # До 0.2 пакет назывался acronis-extract.
 
 Name: acronis
-Version: 0.3
+Version: 0.4
 Release: alt1
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
@@ -51,8 +51,9 @@ BuildRequires: python3-module-PyQt6 fonts-ttf-dejavu
 # для %%check: тома ext2/3/4 создаются mke2fs и сверяются с исходными файлами
 BuildRequires: e2fsprogs
 # для %%check: снятие и запись томов (helper/roundtrip_test.go)
-BuildRequires: dosfstools btrfs-progs xfsprogs
-Requires: icon-theme-hicolor polkit
+BuildRequires: dosfstools btrfs-progs xfsprogs ddrescue
+# ddrescue: спасение дисков; ntfs-3g и cabextract: подготовка Windows к VirtualBox
+Requires: icon-theme-hicolor polkit ddrescue ntfs-3g cabextract
 Provides: acronis-extract = %EVR
 Obsoletes: acronis-extract < %EVR
 
@@ -66,6 +67,9 @@ True Image 2020. Split and encrypted archives can be read. The command line
 tool untib is included. This is an independent open source program, it is not
 affiliated with Acronis.
 
+Failing disks are rescued with GNU ddrescue, disks and archives can be turned
+into VirtualBox machines.
+
 %description -l ru_RU.UTF-8
 Снимает диски и разделы в архивы Acronis .tib, записывает архивы обратно на
 диск, чтобы компьютер с него загрузился, показывает и извлекает файлы из
@@ -75,6 +79,9 @@ ReiserFS, JFS, HFS+, swap, в том числе внутри LVM и RAID 1, бе
 Acronis True Image 2020. Читаются архивы из нескольких частей и зашифрованные.
 В пакете есть и команда untib. Это независимая открытая программа, с
 компанией Acronis она не связана.
+
+Плохо читаемые диски спасаются через GNU ddrescue с картой прочитанного. Диск
+или архив можно превратить в машину VirtualBox.
 
 %prep
 %setup -a1 -a2
@@ -125,6 +132,12 @@ wait $gotest
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.4-alt1
+- Failing disks can be rescued with ddrescue: byte copy (VHD or raw) with a map
+  of the disk, an interrupted rescue can be continued.
+- A disk or an archive can be turned into a VirtualBox machine (VHD and .vbox),
+  the disk controller driver is enabled in Windows inside the VHD.
+
 * Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.3-alt1
 - Disks and partitions can be taken into .tib archives and written back.
 - Files on XFS, Btrfs, F2FS, ReiserFS, JFS, HFS+, ZFS volumes and inside LVM

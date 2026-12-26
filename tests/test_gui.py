@@ -303,6 +303,96 @@ for number, disk in enumerate((second, third)):
     wait()
     assert contents(extract(win.extract_all)[0]) == contents(first) and contents(first), "файлы на диске другие: " + disk
 shot(win, "archive")
+
+# Машина VirtualBox из открытого архива. Подготовка Windows требует прав root,
+# здесь проверяются файлы и описание машины.
+import xml.etree.ElementTree as ET  # noqa: E402
+import binascii  # noqa: E402
+import uuid  # noqa: E402
+
+
+def machine(box, vhd):
+    """Диск в описании машины тот же, что записан в самом VHD."""
+    ns = "{http://www.virtualbox.org/}"
+    root = ET.parse(box).getroot()
+    disk = root.find(".//" + ns + "HardDisk")
+    with open(vhd, "rb") as f:
+        head = f.read(512)
+        f.seek(-512, 2)
+        assert head == f.read() and head[:8] == b"conectix", binascii.hexlify(head[:80])
+    assert disk.get("location") == os.path.basename(vhd) and uuid.UUID(disk.get("uuid")).bytes_le == head[68:84]
+    assert root.find(".//" + ns + "AttachedDevice/" + ns + "Image").get("uuid") == disk.get("uuid")
+
+
+said.clear()
+win.virtual_disk()
+w = dialog(ae.VirtualDialog)
+assert w.archived and not w.go.isEnabled() and w.rows()
+w.path.setText(os.path.join(TMP, "vm.vhd"))
+shot(w, "virtual")
+w.accept()
+until(lambda: said)
+wait()
+assert "Машина VirtualBox готова" in said[0][1], said
+machine(os.path.join(TMP, "vm.vbox"), os.path.join(TMP, "vm.vhd"))
+
+# Спасение: сбойное место, остановка раньше времени, продолжение по карте.
+bad = os.path.join(TMP, "bad.map")
+size = os.path.getsize(img)
+with open(bad, "w") as f:
+    f.write("0x0 ?\n0x0 0x500000 +\n0x500000 0x2000 -\n0x502000 {:#x} +\n".format(size - 0x502000))
+os.environ["ACRONIS_TEST_BAD"] = bad
+saved = os.path.join(TMP, "saved.vhd")
+ask, ae.QMessageBox.question = ae.QMessageBox.question, lambda *a, **k: ae.QMessageBox.Yes
+
+
+def rescue():
+    win.rescue_disk()
+    w = dialog(ae.RescueDialog)
+    pick(w, img)
+    w.path.setText(saved)
+    assert w.go.isEnabled()
+    shot(w, "rescue")
+    w.accept()
+    until(lambda: any(isinstance(v, ae.RescueView) and v.isVisible() and not v.running for v in app.topLevelWidgets()))
+    view = next(v for v in app.topLevelWidgets() if isinstance(v, ae.RescueView) and v.isVisible())
+    app.processEvents()
+    shot(view, "map")
+    text, cells = view.count.text(), view.map.cells
+    view.accept()
+    wait()
+    return text, cells
+
+
+text, cells = rescue()
+assert "не читается" in text.lower() and "-" in cells and "+" in cells and "?" not in cells, (text, cells)
+with open(img, "rb") as f, open(saved, "rb") as g:
+    a, b = f.read(), g.read()
+assert len(b) == size + 512 and b[:0x500000] == a[:0x500000] and b[0x502000:size] == a[0x502000:] and not any(b[0x500000:0x502000])
+with open(bad, "w") as f:
+    f.write("0x0 ?\n0x0 {:#x} +\n".format(size))
+text, cells = rescue()
+assert "(100" in text and set(cells) == {"+"}, (text, cells)
+with open(saved, "rb") as g:
+    assert g.read()[:size] == a, "образ отличается от диска"
+ae.QMessageBox.question = ask
+
+# Образ, полученный спасением, годится источником: из файла в машину VirtualBox.
+said.clear()
+win.virtual_disk()
+w = dialog(ae.VirtualDialog)
+get, ae.QFileDialog.getOpenFileName = ae.QFileDialog.getOpenFileName, lambda *a, **k: (saved, "")
+w.disk.setCurrentIndex(w.disk.count() - 1)
+w.picked()
+ae.QFileDialog.getOpenFileName = get
+until(lambda: w.scanned and w.current()["path"] == saved and w.rows())
+w.path.setText(os.path.join(TMP, "vm2.vhd"))
+w.accept()
+until(lambda: said)
+wait()
+assert "Машина VirtualBox готова" in said[0][1], said
+machine(os.path.join(TMP, "vm2.vbox"), os.path.join(TMP, "vm2.vhd"))
+print("машины VirtualBox созданы, диск со сбойным местом спасён и дочитан")
 win.close_archive()
 win.tree.hide()
 win.hint.show()

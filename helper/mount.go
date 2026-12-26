@@ -34,6 +34,7 @@ const (
 	nbdSetFlags   = 0xab0a
 	nbdHasFlags   = 1
 	nbdReadOnly   = 2
+	nbdFlush      = 4
 )
 
 // nbd: подключённое устройство.
@@ -43,7 +44,12 @@ type nbd struct {
 	done chan struct{}
 }
 
-func openNBD(r io.ReaderAt, size int64) (*nbd, error) {
+// openNBD отдаёт ядру r как блочное устройство. Запись возможна, только если w не nil.
+func openNBD(r io.ReaderAt, w io.WriterAt, size int64) (*nbd, error) {
+	flags := nbdHasFlags | nbdReadOnly
+	if w != nil {
+		flags = nbdHasFlags | nbdFlush
+	}
 	if !exists("/sys/block/nbd0") {
 		exec.Command("modprobe", "nbd").Run()
 	}
@@ -70,7 +76,7 @@ func openNBD(r io.ReaderAt, size int64) (*nbd, error) {
 		}
 		// Fd() переводит файл в блокирующий режим: ioctl NBD_DO_IT ждёт до отключения.
 		fd := int(dev.Fd())
-		for _, c := range [][2]int{{nbdSetBlkSize, 512}, {nbdSetBlocks, int(size / 512)}, {nbdSetFlags, nbdHasFlags | nbdReadOnly}, {nbdSetSock, pair[1]}} {
+		for _, c := range [][2]int{{nbdSetBlkSize, 512}, {nbdSetBlocks, int(size / 512)}, {nbdSetFlags, flags}, {nbdSetSock, pair[1]}} {
 			if err = unix.IoctlSetInt(fd, uint(c[0]), c[1]); err != nil {
 				break
 			}
@@ -83,7 +89,7 @@ func openNBD(r io.ReaderAt, size int64) (*nbd, error) {
 		}
 		n.dev = dev
 		sock := os.NewFile(uintptr(pair[0]), "nbd")
-		go serveNBD(sock, r)
+		go serveNBD(sock, r, w)
 		go func() {
 			unix.IoctlSetInt(fd, nbdDoIt, 0)
 			unix.IoctlSetInt(fd, nbdClearSock, 0)
@@ -112,8 +118,8 @@ func (n *nbd) close() {
 	n.dev.Close()
 }
 
-// serveNBD отвечает на запросы чтения ядра.
-func serveNBD(sock *os.File, r io.ReaderAt) {
+// serveNBD отвечает на запросы ядра.
+func serveNBD(sock *os.File, r io.ReaderAt, w io.WriterAt) {
 	var h [28]byte
 	be := binary.BigEndian
 	for {
@@ -131,8 +137,19 @@ func serveNBD(sock *os.File, r io.ReaderAt) {
 			} else {
 				out = append(out, data...)
 			}
+		case 1:
+			data := make([]byte, be.Uint32(h[24:]))
+			if _, err := io.ReadFull(sock, data); err != nil {
+				return
+			}
+			if w == nil {
+				be.PutUint32(out[4:], 1) // EPERM
+			} else if _, err := w.WriteAt(data, int64(be.Uint64(h[16:]))); err != nil {
+				be.PutUint32(out[4:], 5)
+			}
 		case 2:
 			return
+		case 3: // на диск данные сбросит VHD.Finish
 		default:
 			be.PutUint32(out[4:], 1) // EPERM
 		}
@@ -174,7 +191,7 @@ func (m *mounted) volume(c *used.Map, r io.ReaderAt, size int64, dir string) err
 		}
 		return fmt.Errorf("файлы на томе не читаются (файловая система: %s)", name)
 	}
-	n, err := openNBD(r, size)
+	n, err := openNBD(r, nil, size)
 	if err != nil {
 		return err
 	}

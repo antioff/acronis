@@ -177,6 +177,9 @@ func openDevice(path string, flags int) (*device, error) {
 		f.Close()
 		return nil, err
 	}
+	if !d.block && tibw.IsFixedVHD(f, size) {
+		size -= 512
+	}
 	d.sectors = size / d.sector
 	return d, nil
 }
@@ -355,6 +358,47 @@ func swapoff(dev string) {
 // restore записывает образ из открытого архива на диск dest. confirm: модель и
 // размер, которые пользователь видел в окне подтверждения.
 func (s *session) restore(ctx context.Context, r request) (msg, error) {
+	from, err := s.archived(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	d, err := openTarget(r)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	if d.block && d.sector != from.sector {
+		return nil, fmt.Errorf("в образе сектор %d байт, у диска %d: система с него не загрузится", from.sector, d.sector)
+	}
+	return s.write(ctx, from, d)
+}
+
+// origin: диск, который записывается, из архива или настоящий.
+type origin struct {
+	io.ReaderAt
+	sector  int64
+	table   *used.Disk
+	present func(first int64) bool
+	source  *tibw.Source // настоящий диск: счёт нечитаемых секторов
+	driver  string       // и его контроллер (ahci, ata_piix, nvme)
+	close   func()
+}
+
+func (o *origin) result(notes []string) msg {
+	missing := []int{}
+	for _, p := range o.table.Parts {
+		if !o.present(p.First) {
+			missing = append(missing, p.Num)
+		}
+	}
+	m := msg{"missing": missing, "notes": notes, "bad": 0}
+	if o.source != nil {
+		m["bad"], m["bad_list"] = o.source.Bad()
+	}
+	return m
+}
+
+func (s *session) archived(ctx context.Context, r request) (*origin, error) {
 	sn, err := s.snapshot(ctx, r.Snapshot)
 	if err != nil {
 		return nil, err
@@ -367,81 +411,76 @@ func (s *session) restore(ctx context.Context, r request) (msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := openTarget(r)
+	parts := ds.Partitions()
+	o := &origin{ReaderAt: src, sector: 512, close: func() {}}
+	for _, p := range parts {
+		if p.HasSectorSize {
+			o.sector = p.SectorSize
+		}
+	}
+	if o.table, err = used.ReadTable(src, o.sector, src.Size()/o.sector); err != nil {
+		return nil, err
+	}
+	o.table.ScanParts(src)
+	o.present = func(first int64) bool {
+		return slices.ContainsFunc(parts, func(p tib.DiskDescriptor) bool { return int64(p.FirstSector) == first })
+	}
+	return o, nil
+}
+
+// live открывает для чтения настоящий диск path, который никто не меняет.
+func live(path string) (*origin, error) {
+	src, err := openDevice(path, os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
-	defer d.Close()
-	sector := d.sector
-	parts := ds.Partitions()
-	for _, p := range parts {
-		if p.HasSectorSize && p.SectorSize != sector {
-			if d.block {
-				return nil, fmt.Errorf("в образе сектор %d байт, у диска %d: система с него не загрузится", p.SectorSize, sector)
-			}
-			sector = p.SectorSize
-		}
+	t, err := used.ReadTable(src, src.sector, src.sectors)
+	if err == nil && src.block {
+		err = idle(src.name, t.Parts)
 	}
-	t, err := used.ReadTable(src, sector, src.Size()/sector)
 	if err != nil {
+		src.Close()
 		return nil, err
 	}
 	t.ScanParts(src)
-	present := func(first int64) bool {
-		return slices.ContainsFunc(parts, func(p tib.DiskDescriptor) bool { return int64(p.FirstSector) == first })
-	}
-	missing := []int{}
-	for _, p := range t.Parts {
-		if !present(p.First) {
-			missing = append(missing, p.Num)
+	from := tibw.NewSource(src, src.sector)
+	o := &origin{ReaderAt: from, sector: src.sector, table: t, source: from, close: func() { src.Close() },
+		present: func(int64) bool { return true }}
+	if src.block { // имя драйвера у одного из устройств над диском
+		dir, _ := filepath.EvalSymlinks("/sys/block/" + src.name + "/device")
+		for ; len(dir) > len("/sys/devices"); dir = filepath.Dir(dir) {
+			if d, err := os.Readlink(dir + "/driver"); err == nil && filepath.Base(d) != "sd" {
+				o.driver = filepath.Base(d)
+				break
+			}
 		}
 	}
-	notes, err := s.write(ctx, src, t, d, sector, present)
-	if err != nil {
-		return nil, err
-	}
-	return msg{"missing": missing, "notes": notes, "bad": 0}, nil
+	return o, nil
 }
 
 // clone копирует диск path прямо на диск dest, без архива.
 func (s *session) clone(ctx context.Context, r request) (msg, error) {
-	src, err := openDevice(r.Path, os.O_RDONLY)
-	if err != nil {
-		return nil, err
-	}
-	defer src.Close()
-	if a, err := src.Stat(); err != nil {
+	if a, err := os.Stat(r.Path); err != nil {
 		return nil, err
 	} else if b, err := os.Stat(r.Dest); err != nil {
 		return nil, err
 	} else if os.SameFile(a, b) {
 		return nil, errors.New("диск нельзя копировать на самого себя")
 	}
-	t, err := used.ReadTable(src, src.sector, src.sectors)
+	from, err := live(r.Path)
 	if err != nil {
 		return nil, err
 	}
-	if src.block {
-		if err := idle(src.name, t.Parts); err != nil {
-			return nil, err
-		}
-	}
-	t.ScanParts(src)
+	defer from.close()
 	d, err := openTarget(r)
 	if err != nil {
 		return nil, err
 	}
 	defer d.Close()
-	if d.block && d.sector != src.sector {
-		return nil, fmt.Errorf("у исходного диска сектор %d байт, у нового %d: система с него не загрузится", src.sector, d.sector)
+	if d.block && d.sector != from.sector {
+		return nil, fmt.Errorf("у исходного диска сектор %d байт, у нового %d: система с него не загрузится", from.sector, d.sector)
 	}
-	from := tibw.NewSource(src, src.sector)
-	notes, err := s.write(ctx, from, t, d, src.sector, func(int64) bool { return true })
-	if err != nil {
-		return nil, err
-	}
-	bad, list := from.Bad()
-	return msg{"missing": []int{}, "notes": notes, "bad": bad, "bad_list": list}, nil
+	return s.write(ctx, from, d)
 }
 
 // openTarget открывает для записи диск dest, если это тот диск, который
@@ -483,10 +522,10 @@ func idle(disk string, parts []used.Part) error {
 	return nil
 }
 
-// write записывает диск src с таблицей t на d и готовит его к загрузке.
-func (s *session) write(ctx context.Context, src io.ReaderAt, t *used.Disk, d *device, sector int64, present func(int64) bool) ([]string, error) {
+// fill переносит занятое место from на диск to размером sectors.
+func (s *session) fill(ctx context.Context, from *origin, to tibw.Target, sectors int64) error {
 	last := time.Time{}
-	err := tibw.Restore(ctx, src, t, d, d.sectors*d.sector/sector, runtime.GOMAXPROCS(0), present, func(done, total int64) {
+	err := tibw.Restore(ctx, from, from.table, to, sectors, runtime.GOMAXPROCS(0), from.present, func(done, total int64) {
 		if time.Since(last) > 200*time.Millisecond {
 			last = time.Now()
 			s.bytes(done, total, 0)
@@ -494,6 +533,14 @@ func (s *session) write(ctx context.Context, src io.ReaderAt, t *used.Disk, d *d
 	})
 	if err == nil {
 		s.bytes(1, 1, 0)
+	}
+	return err
+}
+
+// write записывает диск from на d и готовит его к загрузке.
+func (s *session) write(ctx context.Context, from *origin, d *device) (msg, error) {
+	err := s.fill(ctx, from, d, d.sectors*d.sector/from.sector)
+	if err == nil {
 		err = d.Sync()
 	}
 	if err != nil {
@@ -505,17 +552,18 @@ func (s *session) write(ctx context.Context, src io.ReaderAt, t *used.Disk, d *d
 			notes = append(notes, "ядро не перечитало таблицу разделов: "+err.Error())
 		}
 		d.Close()
-		if t.Table == "gpt" {
-			notes = append(notes, fixESP(d.name, t)...)
+		if from.table.Table == "gpt" {
+			notes = append(notes, fixESP(d.name, from.table)...)
 		}
 	}
-	return notes, nil
+	return from.result(notes), nil
 }
 
 // fixESP: на другом компьютере в UEFI нет записи о загрузчике, и он ищет
 // \EFI\BOOT\BOOTX64.EFI. Если его нет, туда копируется загрузчик системы.
+const espGUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
 func fixESP(disk string, t *used.Disk) (notes []string) {
-	const espGUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 	for _, p := range t.Parts {
 		if p.GUID != espGUID {
 			continue

@@ -8,7 +8,7 @@
 //	{"id":N,"ev":"error","msg":"..."} запрос не выполнен
 //
 // Запросы: open, list, search, extract, image, verify, а для дисков (disks.go)
-// disks, scan, backup, release, restore, clone; они выполняются по
+// disks, scan, backup, release, restore, clone, virtual, rescue; они выполняются по
 // очереди. cancel прерывает текущий сразу. Конец stdin завершает программу.
 // Пароль приходит через stdin: в списке процессов его не видно.
 //
@@ -61,6 +61,9 @@ type request struct {
 	Level    int    `json:"level"`
 	Split    int64  `json:"split"`
 	Confirm  string `json:"confirm"`
+	Prepare  bool   `json:"prepare"`
+	Retries  int    `json:"retries"`
+	Resume   bool   `json:"resume"`
 }
 
 type msg map[string]any
@@ -520,7 +523,7 @@ func main() {
 	defer s.vols.close()
 	ops := map[string]func(context.Context, request) (msg, error){
 		"open": s.open, "list": s.list, "search": s.search, "extract": s.extract, "image": s.image, "verify": s.verify,
-		"disks": s.disks, "scan": s.scan, "backup": s.backup, "release": s.release, "restore": s.restore, "clone": s.clone, "stores": s.stores, "mount": s.mount,
+		"disks": s.disks, "scan": s.scan, "backup": s.backup, "release": s.release, "restore": s.restore, "clone": s.clone, "virtual": s.virtual, "rescue": s.rescue, "stores": s.stores, "mount": s.mount,
 	}
 	for r := range requests {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -549,6 +552,9 @@ func main() {
 			}
 			if errors.Is(err, errNeedRoot) {
 				m["need_root"] = true
+			}
+			if errors.Is(err, errCanResume) {
+				m["can_resume"] = true
 			}
 			send(m)
 		default:

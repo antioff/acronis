@@ -225,13 +225,18 @@ class Window(QMainWindow):
                               None, "Восстановить диск из открытого архива")
         self.a_clone = action("&Копировать диск на диск…", ("edit-copy", QStyle.SP_DriveHDIcon), self.clone_disk,
                               None, "Скопировать диск на другой диск сразу, без архива")
+        self.a_rescue = action("Спасти &плохо читаемый диск…", ("tools-media-optical-burn", QStyle.SP_MessageBoxWarning), self.rescue_disk,
+                               None, "Побайтный образ сбоящего диска программой ddrescue, с картой прочитанного")
+        self.a_virtual = action("&Виртуализация…", ("computer", QStyle.SP_ComputerIcon), self.virtual_disk,
+                                None, "Диск ПК или архив в машину VirtualBox")
         self.a_verify = action("&Проверить", ("dialog-ok-apply", QStyle.SP_DialogApplyButton), self.verify,
                                None, "Проверить контрольные суммы архива")
         self.a_info = action("&Сведения", ("dialog-information", QStyle.SP_MessageBoxInformation), self.show_info)
         self.a_quit = action("В&ыход", ("application-exit", QStyle.SP_DialogCloseButton), self.close, "Ctrl+Q")
         menu = self.menuBar().addMenu("&Архив")
         for a in (self.a_open, self.a_info, None, self.a_extract, self.a_all, self.a_image, self.a_verify, None,
-                  self.a_take, self.a_write, self.a_clone, None, self.a_quit):
+                  self.a_take, self.a_write, self.a_clone, self.a_rescue, self.a_virtual, None,
+                  self.a_quit):
             menu.addAction(a) if a else menu.addSeparator()
         about = self.menuBar().addMenu("&Справка").addAction("&О программе")
         about.triggered.connect(self.about)
@@ -293,27 +298,37 @@ class Window(QMainWindow):
         self.statusBar().addPermanentWidget(self.stop)
 
     def make_start(self):
-        """Начальная страница: три дела программы."""
+        """Начальная страница: дела программы."""
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.addStretch(1)
-        buttons = [("Снять образ диска", "Диск или разделы целиком в сжатый архив .tib", self.take_image, QStyle.SP_DriveHDIcon),
-                   ("Открыть архив", "Посмотреть и извлечь файлы из .tib или .tibx", self.choose, QStyle.SP_DialogOpenButton),
-                   ("Записать архив на диск", "Восстановить диск, чтобы компьютер с него загрузился",
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(24)
+        buttons = [("Снять образ диска", "Диск или разделы в сжатый архив .tib", self.take_image, QStyle.SP_DriveHDIcon),
+                   ("Записать архив на диск", "Восстановить диск, чтобы компьютер загрузился",
                     lambda: self.choose(self.write_disk), QStyle.SP_ArrowDown),
-                   ("Копировать диск на диск", "Сразу на другой диск, без архива", self.clone_disk, QStyle.SP_DriveNetIcon)]
+                   ("Открыть архив", "Посмотреть и извлечь файлы из .tib и .tibx", self.choose, QStyle.SP_DialogOpenButton),
+                   ("Копировать диск на диск", "Сразу на другой диск, без архива", self.clone_disk, QStyle.SP_DriveNetIcon),
+                   ("Спасти плохо читаемый диск", "Побайтный образ через ddrescue, с картой", self.rescue_disk,
+                    QStyle.SP_MessageBoxWarning),
+                   ("Виртуализация", "Диск ПК или архив в машину VirtualBox", self.virtual_disk, QStyle.SP_ComputerIcon)]
         if self.live:
             buttons += [("Перезагрузить", "", lambda: self.power("reboot"), QStyle.SP_BrowserReload),
                         ("Выключить", "", lambda: self.power("poweroff"), QStyle.SP_TitleBarCloseButton)]
-        for text, tip, slot, icon in buttons:
+        for n, (text, tip, slot, icon) in enumerate(buttons):
             b = QPushButton(self.style().standardIcon(icon), "  " + text)
-            b.setMinimumSize(380, 44 if tip else 34)
-            b.setToolTip(tip)
+            b.setMinimumSize(320, 44 if tip else 34)
             b.clicked.connect(lambda checked=False, f=slot: f())
-            lay.addWidget(b, 0, Qt.AlignHCenter)
-            if tip:
-                lay.addWidget(QLabel(tip), 0, Qt.AlignHCenter)
-            lay.addSpacing(10)
+            cell = QVBoxLayout()
+            cell.addWidget(b)
+            cell.addWidget(QLabel(tip), 0, Qt.AlignHCenter)
+            cell.addSpacing(8)
+            grid.addLayout(cell, n // 2, n % 2)
+        line = QHBoxLayout()
+        line.addStretch(1)
+        line.addLayout(grid)
+        line.addStretch(1)
+        lay.addLayout(line)
         note = QLabel("Архив можно перетащить сюда. Если он из нескольких частей, откройте любую: остальные должны "
                       "лежать рядом.")
         note.setWordWrap(True)
@@ -360,7 +375,8 @@ class Window(QMainWindow):
         opened, idle = bool(self.info), not self.busy
         self.a_open.setEnabled(idle)
         self.a_take.setEnabled(idle)
-        self.a_clone.setEnabled(idle)
+        for a in (self.a_clone, self.a_rescue, self.a_virtual):
+            a.setEnabled(idle)
         self.a_write.setEnabled(opened and idle and bool(self.disks or self.current().get("disks")))
         self.hint.setEnabled(idle)
         self.a_info.setEnabled(opened)
@@ -901,6 +917,12 @@ class Window(QMainWindow):
     def clone_disk(self):
         self.with_root("disks", lambda helper, m: CloneDialog(self, helper, m["disks"]).run(), "Читается список дисков")
 
+    def virtual_disk(self):
+        self.with_root("disks", lambda helper, m: VirtualDialog(self, helper, m["disks"]).run(), "Читается список дисков")
+
+    def rescue_disk(self):
+        self.with_root("disks", lambda helper, m: RescueDialog(self, helper, m["disks"]).run(), "Читается список дисков")
+
     def release(self, helper, disk, parts, archive, then):
         """Отключить разделы, с которыми будет работать помощник, и продолжить."""
         def failed(m):
@@ -1007,6 +1029,7 @@ def disk_title(d):
 class DiskDialog(QDialog):
     """Общее у окон снятия и записи: выбор диска и таблица его разделов."""
     title, columns = "", ()
+    images = False                       # источником может быть и файл образа
 
     def __init__(self, window, helper, disks):
         super().__init__(window)
@@ -1016,7 +1039,9 @@ class DiskDialog(QDialog):
         self.disk = QComboBox()
         for d in disks:
             self.disk.addItem(disk_title(d))
-        self.disk.activated.connect(lambda: self.changed())
+        if self.images:
+            self.disk.addItem("Файл побайтного образа (.img, .vhd)…")
+        self.disk.activated.connect(lambda: self.picked())
         self.form.addRow("Диск:", self.disk)
         self.table = QTreeWidget()
         self.table.setHeaderLabels(list(self.columns))
@@ -1040,12 +1065,63 @@ class DiskDialog(QDialog):
     def current(self):
         return self.disks[self.disk.currentIndex()]
 
+    def picked(self):
+        if self.disk.currentIndex() == len(self.disks):
+            path = self.pick_image()
+            if path:
+                self.disks.append({"path": path, "model": "файл", "size": os.path.getsize(path), "serial": "", "usb": False,
+                                   "ro": False, "image": True, "parts": []})
+                self.disk.insertItem(len(self.disks) - 1, disk_title(self.disks[-1]))
+                self.disk.setCurrentIndex(len(self.disks) - 1)
+            elif self.disks:
+                self.disk.setCurrentIndex(0)
+        if self.disks:
+            self.changed()
+
+    def pick_image(self):
+        folder = self.window.settings.value("save_dir", "")
+        if self.window.live:
+            folder = self.window.pick_store("На каком разделе лежит образ")
+            if not folder:
+                return ""
+        path, _ = QFileDialog.getOpenFileName(self, "Побайтный образ диска", folder, "Образы дисков (*.img *.vhd *.raw *.dd);;Все файлы (*)")
+        return path
+
+    def save_name(self, title, ending, mask):
+        """Спросить имя нового файла; пусто, если передумали."""
+        folder = self.window.settings.value("save_dir", "")
+        if self.window.live:
+            folder = self.window.pick_store("На какой раздел сохранить")
+            if not folder:
+                return ""
+        model = "".join(c if c.isalnum() and ord(c) < 128 else "_" for c in self.current()["model"]).strip("_")
+        name = time.strftime("%Y%m%d-%H%M-") + (model or "disk") + ending
+        path, _ = QFileDialog.getSaveFileName(self, title, os.path.join(folder, name), mask, options=QFileDialog.DontConfirmOverwrite)
+        if path:
+            self.window.settings.setValue("save_dir", os.path.dirname(path))
+        return path
+
+    def path_line(self, label):
+        """Строка с именем файла и кнопкой «Выбрать…»."""
+        line = QHBoxLayout()
+        self.path = QLineEdit()
+        self.path.textChanged.connect(lambda: self.refresh())
+        choose = QPushButton("Выбрать…")
+        choose.clicked.connect(lambda: self.choose())
+        line.addWidget(self.path)
+        line.addWidget(choose)
+        self.form.addRow(label, line)
+
     def run(self):
-        if not self.disks:
+        if not self.disks and not self.images:
             self.window.message(QMessageBox.Information, "Дисков не найдено.")
             self.helper.close()
             return
-        self.changed()
+        if self.disks:
+            self.changed()
+        else:
+            self.note.setText("Дисков не найдено. Можно выбрать файл образа.")
+            self.go.setEnabled(False)
         self.finished.connect(lambda code: self.start() if code == QDialog.Accepted else self.helper.close())
         self.open()
 
@@ -1054,17 +1130,11 @@ class TakeDialog(DiskDialog):
     """Снятие диска в .tib."""
     title = "Снять образ диска"
     columns = ("Раздел", "Файловая система", "Метка", "Размер", "Попадёт в архив", "Замечания")
+    images = True
     levels = (("Максимальное (дольше всего)", 9), ("Обычное (раз в пять быстрее, архив чуть больше)", 6), ("Быстрое", 1))
 
     def build(self):
-        line = QHBoxLayout()
-        self.path = QLineEdit()
-        self.path.textChanged.connect(lambda: self.refresh())
-        choose = QPushButton("Выбрать…")
-        choose.clicked.connect(lambda: self.choose())
-        line.addWidget(self.path)
-        line.addWidget(choose)
-        self.form.addRow("Архив:", line)
+        self.path_line("Архив:")
         self.level = QComboBox()
         for text, value in self.levels:
             self.level.addItem(text, value)
@@ -1126,18 +1196,9 @@ class TakeDialog(DiskDialog):
         self.go.setEnabled(bool(chosen and path and os.path.isabs(path)))
 
     def choose(self):
-        folder = self.window.settings.value("save_dir", "")
-        if self.window.live:
-            folder = self.window.pick_store("На какой раздел сохранить архив")
-            if not folder:
-                return
-        name = time.strftime("%Y%m%d-%H%M-") + ("".join(c if c.isalnum() and ord(c) < 128 else "_" for c in self.current()["model"])
-                                               .strip("_") or "disk") + ".tib"
-        path, _ = QFileDialog.getSaveFileName(self, "Архив", os.path.join(folder, name), "Архив Acronis (*.tib)",
-                                              options=QFileDialog.DontConfirmOverwrite)
+        path = self.save_name("Архив", ".tib", "Архив Acronis (*.tib)")
         if path:
             self.path.setText(path if path.lower().endswith(".tib") else path + ".tib")
-            self.window.settings.setValue("save_dir", os.path.dirname(path))
 
     def start(self):
         window, helper, disk, path = self.window, self.helper, self.current(), self.path.text()
@@ -1248,7 +1309,7 @@ class CloneDialog(TakeDialog):
         self.target = QComboBox()
         self.target.addItem("выберите диск", None)
         for d in self.disks:
-            if not d["ro"]:
+            if not d["ro"] and not d.get("image"):
                 self.target.addItem(disk_title(d), d["path"])
         self.target.activated.connect(lambda: self.refresh())
         self.form.addRow("Куда:", self.target)
@@ -1283,6 +1344,299 @@ class CloneDialog(TakeDialog):
             return
         window.release(helper, disk, [], "", lambda: window.release(
             helper, onto, [], "", lambda: write_to(window, helper, onto, "clone", "Диск скопирован", path=disk["path"])))
+
+
+class VirtualDialog(TakeDialog):
+    """Диск ПК или диск из открытого архива в VHD и готовую машину VirtualBox."""
+    title = "Виртуализация"
+    columns = ("Раздел", "Файловая система", "Метка", "Размер", "Занято", "Замечания")
+
+    def build(self):
+        self.form.labelForField(self.disk).setText("Что запускать:")
+        self.archived = []
+        if self.window.disks:
+            numbers = sorted({d["disk"] for d in self.window.disks})
+            choose = self.window.info.get("choose_disk") and len(numbers) > 1
+            name = os.path.basename(self.window.path)
+            for n, number in enumerate(numbers if choose else [0]):
+                self.archived.append({"path": "", "model": os.path.splitext(name)[0], "size": 0, "ro": True, "parts": [], "number": number})
+                self.disk.insertItem(n, "Открытый архив {}{}".format(name, ", диск {}".format(number) if choose else ""))
+            self.disks = self.archived + self.disks
+            self.disk.setCurrentIndex(0)
+        self.path_line("Файл диска VHD:")
+        self.prepare = QCheckBox("Включить в Windows драйвер контроллера VirtualBox")
+        self.prepare.setChecked(True)
+        self.form.addRow("", self.prepare)
+        self.go.setText("Создать")
+        self.scanned, self.turn = False, 0
+
+    def changed(self):
+        if self.current() not in self.archived:
+            super().changed()
+            return
+        self.turn += 1
+        self.table.clear()
+        number = self.current()["number"]
+        for d in self.window.disks:
+            if d["kind"] == "partition" and (len(self.archived) == 1 or d["disk"] == number):
+                row = QTreeWidgetItem([str(d["part"]), d["fs"], d["label"], human(d["size"]), human(d["used"]), ""])
+                row.setData(0, ROLE, {"bytes": d["used"] or d["size"]})
+                self.table.addTopLevelItem(row)
+        for col in range(5):
+            self.table.resizeColumnToContents(col)
+        self.scanned = True
+        self.refresh()
+
+    def filled(self, m):
+        super().filled(m)
+        for row in self.rows():
+            row.setData(0, Qt.CheckStateRole, None)
+
+    def refresh(self):
+        if not self.scanned:
+            return
+        path = self.path.text()
+        text = ("Рядом с VHD появится файл .vbox: это готовая машина с подходящим контроллером и способом загрузки. Исходный диск "
+                "и архив не меняются, Windows настраивается только в копии. Файл VHD займёт примерно {}.").format(
+                    human(sum(max(r.data(0, ROLE)["bytes"], 0) for r in self.rows())))
+        folder = os.path.dirname(path)
+        if path and os.path.isdir(folder):
+            text += "\nСвободно в папке: {}.".format(human(shutil.disk_usage(folder).free))
+        self.note.setText(text)
+        self.go.setEnabled(bool(path and os.path.isabs(path)))
+
+    def choose(self):
+        path = self.save_name("Файл диска VirtualBox", ".vhd", "Диск VirtualBox (*.vhd)")
+        if path:
+            self.path.setText(path if path.lower().endswith(".vhd") else path + ".vhd")
+
+    def start(self):
+        window, helper, disk, path = self.window, self.helper, self.current(), self.path.text()
+        window.helper_now = helper
+
+        def failed(m):
+            helper.close()
+            window.helper_now = None
+            window.on_error(m)
+
+        def done(m):
+            helper.close()
+            window.helper_now = None
+            window.finish("Машина VirtualBox готова")
+            text = "Машина VirtualBox готова.\n\nСистема: {}\nЗагрузка: {}, контроллер {}\nДиск: {}, {}\nМашина: {}".format(
+                m["system"] or "не определена", "EFI" if m["efi"] else "BIOS", m["controller"], path, human(m["size"]), m["vbox"])
+            if m["notes"]:
+                text += "\n\n" + "\n".join(m["notes"])
+            if m["bad"]:
+                text += "\n\nНа исходном диске есть нечитаемые места, секторов: {}. Вместо них нули.".format(m["bad"])
+            if m["missing"]:
+                text += "\n\nЭтих разделов в архиве не было, они пустые: {}.".format(", ".join(map(str, m["missing"])))
+            text += ("\n\nЧтобы запустить: в VirtualBox «Машина», «Добавить», выбрать файл .vbox. Оба файла держите в одной папке. "
+                     "Windows может попросить активацию: для неё это другой компьютер.")
+            window.message(QMessageBox.Information, text, window.problems)
+
+        def begin():
+            window.start("Создаётся машина VirtualBox")
+            helper.request("virtual", window.on_event, done, failed, dest=path, prepare=self.prepare.isChecked(), path=disk["path"],
+                           **({} if disk["path"] else {"snapshot": window.current()["num"], "disk": disk["number"]}))
+
+        if disk["path"]:
+            window.release(helper, disk, [], path, begin)
+        else:
+            window.start("Открывается архив")
+            helper.request("open", window.on_event, lambda m: begin(), failed, path=window.path, password=window.password)
+
+
+class RescueDialog(DiskDialog):
+    """Побайтный образ сбоящего диска программой ddrescue."""
+    title = "Спасти плохо читаемый диск"
+    columns = ("Раздел", "Размер", "Подключён")
+    big = 2040 << 30                     # больше в VHD не помещается
+
+    def build(self):
+        self.path_line("Файл образа:")
+        self.retries = QComboBox()
+        for text, value in (("не повторять", 0), ("1 раз", 1), ("3 раза", 3), ("10 раз", 10), ("пока не остановлю", -1)):
+            self.retries.addItem(text, value)
+        self.retries.setCurrentIndex(2)
+        self.form.addRow("Повторы по сбойным местам:", self.retries)
+        self.go.setText("Начать")
+
+    def changed(self):
+        self.table.clear()
+        for p in self.current()["parts"]:
+            if p["num"]:
+                self.table.addTopLevelItem(QTreeWidgetItem([p["name"], human(p["size"]), ", ".join(m["dir"] for m in p["mounts"] or [])]))
+        self.table.resizeColumnToContents(0)
+        self.refresh()
+
+    def refresh(self):
+        disk, path = self.current(), self.path.text()
+        text = ("Диск только читается. Сначала в несколько проходов вперёд и назад забирается всё, что читается легко, "
+                "сбойные места откладываются и добираются в конце. Образ побайтный: места нужно {}, даже если диск почти пустой. "
+                "Остановленное спасение продолжается: выберите тот же диск и тот же файл.").format(human(disk["size"]))
+        if disk["size"] > self.big:
+            text += "\nДиск больше 2 ТБ, в VHD он не помещается, образ будет в файле .img."
+        folder = os.path.dirname(path)
+        if path and os.path.isdir(folder):
+            text += "\nСвободно в папке: {}.".format(human(shutil.disk_usage(folder).free))
+        self.note.setText(text)
+        self.go.setEnabled(bool(path and os.path.isabs(path)))
+
+    def choose(self):
+        big = self.current()["size"] > self.big
+        path = self.save_name("Файл образа (для продолжения выберите начатый)", ".img" if big else ".vhd",
+                              "Побайтный образ (*.img)" if big else "Диск VirtualBox (*.vhd);;Побайтный образ (*.img)")
+        if path:
+            self.path.setText(path if os.path.splitext(path)[1].lower() in (".img", ".vhd") else path + (".img" if big else ".vhd"))
+
+    def start(self):
+        window, helper, disk, path = self.window, self.helper, self.current(), self.path.text()
+        view = RescueView(window, helper, disk, path)
+        window.helper_now = helper
+
+        def over(text):
+            helper.close()
+            window.helper_now = None
+            window.finish(text)
+
+        def failed(m):
+            if m.get("can_resume"):
+                if QMessageBox.question(window, "Архивы Acronis", "Спасение этого диска в этот файл уже начато. Продолжить с места "
+                                        "остановки?") == QMessageBox.Yes:
+                    begin(True)
+                else:
+                    over("Отменено")
+                return
+            view.close()
+            over("")
+            window.message(QMessageBox.Warning, explain(m["msg"]))
+
+        def done(m):
+            over("Спасение остановлено" if m["stopped"] else "Спасение закончено")
+            view.result(m)
+
+        def begin(resume=False):
+            window.start("Спасается диск {}".format(disk["path"]))
+            helper.request("rescue", view.tick, done, failed, path=disk["path"], dest=path, retries=self.retries.currentData(), resume=resume)
+
+        window.release(helper, disk, [], path, begin)
+
+
+class RescueMap(QWidget):
+    """Карта диска: клетка за клеткой слева направо и сверху вниз."""
+    kinds = (("+", "#3a9d4a", "прочитано"), ("~", "#a5d6a7", "прочитано частично"), ("?", "#c8c8c8", "ещё не читалось"),
+             ("/", "#f5a623", "сбойное место, отложено"), ("-", "#d0312d", "не читается"))
+
+    def __init__(self):
+        super().__init__()
+        self.cells, self.at = "", -1
+        self.colors = {k: QtGui.QColor(c) for k, c, _ in self.kinds}
+        self.setMinimumSize(560, 220)
+
+    def show_map(self, cells, at):
+        self.cells, self.at = cells or self.cells, at
+        self.update()
+
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        n = len(self.cells)
+        if not n:
+            return
+        side = max(int((self.width() * self.height() / n) ** 0.5), 4)
+        while side > 4 and (self.width() // side) * (self.height() // side) < n:
+            side -= 1
+        across = max(self.width() // side, 1)
+        for i, c in enumerate(self.cells):
+            p.fillRect(i % across * side, i // across * side, side - 1, side - 1, self.colors[c])
+        if 0 <= self.at < n:             # где диск читается сейчас
+            p.setPen(QtGui.QPen(QtGui.QColor("#1a1a1a"), 2))
+            p.drawRect(self.at % across * side, self.at // across * side, side - 1, side - 1)
+
+
+class RescueView(QDialog):
+    """Ход спасения: карта, проход, счётчики."""
+    phases = {"copying": "Чтение того, что читается легко", "trimming": "Уточнение границ сбойных мест",
+              "scraping": "Чтение сбойных мест по секторам", "retrying": "Повторное чтение сбойных мест"}
+
+    def __init__(self, window, helper, disk, path):
+        super().__init__(window)
+        self.window, self.helper, self.path, self.running = window, helper, path, True
+        self.setWindowTitle("Спасение диска " + disk_title(disk))
+        self.map = RescueMap()
+        self.phase, self.count = QLabel("Начинается…"), QLabel()
+        self.count.setTextFormat(Qt.PlainText)
+        self.count.setWordWrap(True)
+        legend = QLabel("   ".join('<span style="color:{}">&#9632;</span> {}'.format(c, t) for _, c, t in RescueMap.kinds))
+        self.button = QPushButton("Остановить")
+        self.button.clicked.connect(lambda: self.press())
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.phase)
+        lay.addWidget(self.map, 1)
+        lay.addWidget(legend)
+        lay.addWidget(self.count)
+        lay.addWidget(self.button, 0, Qt.AlignRight)
+        self.resize(780, 480)
+
+    def event_text(self, m):
+        text = self.phases.get(m["phase"], "Начинается")
+        if m["pass"]:
+            text += ", {} {}".format("повтор" if m["phase"] == "retrying" else "проход", m["pass"])
+        return text + (", от конца к началу" if m["back"] else ", от начала к концу") if m["phase"] else text
+
+    def tick(self, m):
+        if m["ev"] != "rescue":
+            self.window.on_event(m)
+            return
+        if not self.isVisible():
+            self.open()
+        size = max(m["size"], 1)
+        good = m.get("good", 0)
+        self.phase.setText(self.event_text(m))
+        self.map.show_map(m.get("cells"), m.get("pos", 0) * len(m.get("cells") or self.map.cells) // size)
+        self.count.setText("Прочитано {} из {} ({} %), сейчас {}/с\nСбойные места: отложено {}, не читается {}".format(
+            human(good), human(size), percent(good, size), human(m.get("rate", 0)), human(m.get("trim", 0) + m.get("scrape", 0)),
+            human(m.get("bad", 0))))
+        self.window.status.setText("Спасение диска: {} %".format(percent(good, size)))
+
+    def result(self, m):
+        self.running = False
+        self.map.show_map(m["cells"], -1)
+        self.phase.setText("Спасение остановлено" if m["stopped"] else "Диск перестал отвечать" if m["why"] else "Спасение закончено")
+        text = "Прочитано {} из {} ({} %).".format(human(m["good"]), human(m["size"]), percent(m["good"], m["size"]))
+        if m["bad"]:
+            text += " Не читается {}, в образе там нули.".format(human(m["bad"]))
+        rest = m["later"] + m["untried"]
+        if rest or m["stopped"] or m["why"]:
+            text += "\nНе дочитано {}. Чтобы продолжить, выберите тот же диск и тот же файл.".format(human(rest))
+        if m["why"]:
+            text += "\nddrescue: " + m["why"][-300:]
+        text += ("\nОбраз: {}\nКарта: {}\nОбраз можно записать на исправный диск («Копировать диск на диск»), снять в .tib или запустить "
+                 "(«Виртуализация»): там источником выберите файл образа.").format(self.path, m["map"])
+        self.count.setText(text)
+        self.button.setText("Закрыть")
+        self.button.setEnabled(True)
+        if not self.isVisible():
+            self.open()
+
+    def press(self):
+        if not self.running:
+            self.accept()
+            return
+        self.helper.cancel()
+        self.button.setEnabled(False)
+        self.phase.setText("Останавливается, карта сохраняется…")
+
+    def reject(self):                    # Esc и крестик не прячут работающее спасение
+        if self.running:
+            self.press()
+        else:
+            super().reject()
+
+
+def percent(part, whole):
+    """Проценты с округлением вниз: 100 только когда прочитано всё."""
+    return QLocale().toString(part * 10000 // max(whole, 1) / 100, "f", 2)
 
 
 def confirm_write(window, disk, what):
