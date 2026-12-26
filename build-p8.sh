@@ -38,7 +38,7 @@ mv "$top/untib/testdata" "$TMP/testdata"
 rm -rf "$top/vendor" "$top/untib" "$top/.gear" "$top/p8"
 mkdir "$top/untib"; mv "$TMP/testdata" "$top/untib/"
 tar -C "$TMP" --owner=root --group=root -cf "$TMP/acronis-$ver.tar" "acronis-$ver"
-{ sed "s/@VERSION@/$ver/; s/@RELEASE@/$rel/" p8/acronis.spec; sed -n '/^%changelog/,$p' .gear/acronis.spec; } > "$TMP/acronis.spec"
+{ sed "s/@PKGVER@/$ver/; s/@PKGREL@/$rel/" p8/acronis.spec; sed -n '/^%changelog/,$p' .gear/acronis.spec; } > "$TMP/acronis.spec"
 rpmbuild -bs --nodeps --define "_sourcedir $TMP" --define "_srcrpmdir $TMP/SRPMS" --define "_topdir $TMP" \
 	--define "_source_payload w9.gzdio" --define "_source_filedigest_algorithm 1" "$TMP/acronis.spec"
 touch "$TMP/mark"

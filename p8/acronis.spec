@@ -16,8 +16,8 @@
 %add_debuginfo_skiplist /usr
 
 Name: acronis
-Version: @VERSION@
-Release: @RELEASE@
+Version: @PKGVER@
+Release: @PKGREL@
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 License: MIT and BSD-3-Clause and Apache-2.0
 Group: Archiving/Backup
