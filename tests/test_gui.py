@@ -198,6 +198,14 @@ win.open_archive(junk)
 wait()
 assert "не архив Acronis" in said[0][1] and not win.info, said
 
+lone = os.path.join(TMP, "windows-whole-disk-incremental.tib")     # цепочка без первой копии
+with open(os.path.join(FIX, os.path.basename(lone)), "rb") as f, open(lone, "wb") as t:
+    t.write(f.read())
+said.clear()
+win.open_archive(lone)
+wait()
+assert "одну папку" in said[0][1] and not win.info, said
+
 tries = ["wrong", "", "wrong", PASSWORD]
 asked.clear()
 ae.QInputDialog.getText = lambda *a: (asked.append(a[2]) or tries[len(asked) - 1], tries[len(asked) - 1] != "")
