@@ -122,8 +122,9 @@ func (g *guest) controller() string {
 	return "SATA"
 }
 
-// volume монтирует раздел p из v и вызывает do.
-func volume(v *tibw.VHD, p used.Part, write bool, do func(dir string) error) error {
+// volume монтирует раздел p диска v и вызывает do. options: добавка к
+// параметрам ntfs-3g при записи.
+func volume(v tibw.Target, p used.Part, write bool, options string, do func(dir string) error) error {
 	size := p.Sectors * 512
 	var w io.WriterAt
 	area := io.NewSectionReader(v, p.First*512, size)
@@ -146,9 +147,7 @@ func volume(v *tibw.VHD, p used.Part, write bool, do func(dir string) error) err
 	}
 	tries := [][]string{{"-t", "vfat", "-o", mode + ",utf8"}}
 	if p.FS == "ntfs" {
-		// усыплённая Windows на другом оборудовании не проснётся: в копии
-		// её сон отменяется, иначе раздел нельзя изменить
-		tries = [][]string{{"-t", "ntfs-3g", "-o", mode + ",remove_hiberfile"}}
+		tries = [][]string{{"-t", "ntfs-3g", "-o", mode + "," + options}}
 		if !write {
 			tries = [][]string{{"-t", "ntfs-3g", "-o", "ro"}, {"-t", "ntfs3", "-o", "ro"}}
 		}
@@ -197,7 +196,7 @@ func (g *guest) study(v *tibw.VHD, from *origin, prepare bool) []string {
 			if !prepare {
 				continue
 			}
-			if err := volume(v, p, true, func(dir string) error {
+			if err := volume(v, p, true, "", func(dir string) error {
 				note, err := fallback(dir)
 				if note != "" {
 					notes = append(notes, note)
@@ -208,7 +207,7 @@ func (g *guest) study(v *tibw.VHD, from *origin, prepare bool) []string {
 			}
 		case p.FS == "ntfs" || strings.HasPrefix(p.FS, "fat"):
 			found := false
-			err := volume(v, p, false, func(dir string) error {
+			err := volume(v, p, false, "", func(dir string) error {
 				if w := windowsDir(dir); w != "" {
 					found = true
 					return g.windows(w)
@@ -216,7 +215,9 @@ func (g *guest) study(v *tibw.VHD, from *origin, prepare bool) []string {
 				return nil
 			})
 			if err == nil && found && prepare {
-				err = volume(v, p, true, func(dir string) error {
+				// усыплённая Windows на другом оборудовании не проснётся: в копии
+				// её сон отменяется, иначе раздел нельзя изменить
+				err = volume(v, p, true, "remove_hiberfile", func(dir string) error {
 					n, err := g.enable(windowsDir(dir))
 					notes = append(notes, n...)
 					return err
@@ -319,47 +320,62 @@ func (g *guest) enable(dir string) ([]string, error) {
 			return notes, err
 		}
 	}
+	if err := eachSet(h, func(set, services uint32) error {
+		if g.nt < 6 {
+			return oldSet(h, set, services)
+		}
+		return newSet(h, services)
+	}); err != nil {
+		return notes, err
+	}
+	if err := h.save(path); err != nil {
+		return notes, err
+	}
+	return append(notes, g.title+": включён драйвер контроллера дисков VirtualBox"), nil
+}
+
+// eachSet обходит наборы настроек ControlSet001, ControlSet002...
+func eachSet(h *hive, do func(set, services uint32) error) error {
 	sets, err := h.subkeys(h.root())
 	if err != nil {
-		return notes, err
+		return err
 	}
 	done := 0
 	for _, set := range slices.Clone(sets) {
 		name, err := h.keyName(set)
 		if err != nil {
-			return notes, err
+			return err
 		}
 		if !strings.HasPrefix(strings.ToLower(name), "controlset") {
 			continue
 		}
 		services, ok, err := h.key(set, "Services")
 		if err != nil {
-			return notes, err
+			return err
 		} else if !ok {
 			continue
 		}
-		if g.nt < 6 {
-			err = oldSet(h, set, services)
-		} else {
-			err = newSet(h, services)
-		}
-		if err != nil {
-			return notes, err
+		if err := do(set, services); err != nil {
+			return err
 		}
 		done++
 	}
 	if done == 0 {
-		return notes, errHive
+		return errHive
 	}
+	return nil
+}
+
+func (h *hive) save(path string) error {
 	b := h.bytes()
 	if _, err := openHive(b); err != nil {
-		return notes, err
+		return err
 	}
 	// Сначала рядом целиком, потом на место: недописанный файл Windows не увидит.
 	tmp := path + ".acronis"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return notes, err
+		return err
 	}
 	_, err = f.Write(b)
 	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
@@ -367,35 +383,26 @@ func (g *guest) enable(dir string) ([]string, error) {
 	}
 	if err != nil {
 		os.Remove(tmp)
-		return notes, err
 	}
-	return append(notes, g.title+": включён драйвер контроллера дисков VirtualBox"), nil
+	return err
 }
 
 func oldSet(h *hive, set, services uint32) error {
+	if err := park(h, services); err != nil {
+		return err
+	}
 	for _, s := range ideServices {
 		k, err := h.create(services, s.name)
 		if err != nil {
 			return err
 		}
 		values := [][2]any{{"ErrorControl", uint32(1)}, {"Group", s.group}, {"Start", uint32(0)}, {"Tag", s.tag}, {"Type", uint32(1)},
-			{"ImagePath", `System32\DRIVERS\` + strings.ToLower(s.name) + ".sys"}}
+			{"ImagePath", ideImage(s)}}
 		if s.title != "" {
 			values = append(values, [2]any{"DisplayName", s.title})
 		}
 		for _, v := range values {
 			if err := h.set(k, v[0].(string), v[1]); err != nil {
-				return err
-			}
-		}
-	}
-	// Драйверы прежнего процессора и видеомоста в машине не нужны и могут
-	// остановить загрузку.
-	for _, name := range []string{"intelppm", "agp440"} {
-		if k, ok, err := h.key(services, name); err != nil {
-			return err
-		} else if ok {
-			if err := h.set(k, "Start", uint32(4)); err != nil {
 				return err
 			}
 		}

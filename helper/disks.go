@@ -147,7 +147,36 @@ type device struct {
 	*os.File
 	sector, sectors int64
 	block           bool
-	name            string // sda, у файла пусто
+	name            string      // sda, у файла пусто
+	data            io.ReaderAt // содержимое диска в VHD, иначе nil
+}
+
+func (d *device) ReadAt(p []byte, off int64) (int, error) {
+	if d.data != nil {
+		return d.data.ReadAt(p, off)
+	}
+	return d.File.ReadAt(p, off)
+}
+
+// foreign узнаёт файлы, которые нельзя принять за побайтный образ: на диск
+// записалась бы упаковка, а не её содержимое.
+func foreign(f *os.File, path string) error {
+	b := make([]byte, 512)
+	n, _ := f.ReadAt(b, 0)
+	b = b[:n]
+	for _, k := range []struct {
+		off  int
+		sign string
+		name string
+	}{{0, "vhdxfile", "VHDX"}, {64, "\x7f\x10\xda\xbe", "VDI"}, {0, "KDMV", "VMDK"}, {0, "# Disk DescriptorFile", "VMDK"}, {0, "QFI\xfb", "QCOW2"}} {
+		if len(b) > k.off && strings.HasPrefix(string(b[k.off:]), k.sign) {
+			return fmt.Errorf("это диск %s, программа его не читает. Переведите его в VHD командой: qemu-img convert -O vpc ИСХОДНЫЙ НОВЫЙ.vhd", k.name)
+		}
+	}
+	if strings.EqualFold(filepath.Ext(path), ".vhd") {
+		return errors.New("файл VHD повреждён или не дописан: в нём нет заголовка")
+	}
+	return nil
 }
 
 func openDevice(path string, flags int) (*device, error) {
@@ -177,8 +206,20 @@ func openDevice(path string, flags int) (*device, error) {
 		f.Close()
 		return nil, err
 	}
-	if !d.block && tibw.IsFixedVHD(f, size) {
-		size -= 512
+	if !d.block {
+		data, inside, err := tibw.OpenVHD(f, size)
+		if err == nil && data == nil {
+			err = foreign(f, path)
+		} else if err == nil && flags&(os.O_RDWR|os.O_WRONLY) != 0 {
+			err = errors.New("в файл VHD программа не записывает, выберите диск")
+		}
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		if data != nil {
+			d.data, size = data, inside
+		}
 	}
 	d.sectors = size / d.sector
 	return d, nil
@@ -477,6 +518,9 @@ func (s *session) clone(ctx context.Context, r request) (msg, error) {
 		return nil, err
 	}
 	defer d.Close()
+	if d.block && lies(r.Path, append(partNames(d.name), d.name)) {
+		return nil, errors.New("образ лежит на этом же диске, выберите другой диск")
+	}
 	if d.block && d.sector != from.sector {
 		return nil, fmt.Errorf("у исходного диска сектор %d байт, у нового %d: система с него не загрузится", from.sector, d.sector)
 	}
@@ -540,13 +584,16 @@ func (s *session) fill(ctx context.Context, from *origin, to tibw.Target, sector
 // write записывает диск from на d и готовит его к загрузке.
 func (s *session) write(ctx context.Context, from *origin, d *device) (msg, error) {
 	err := s.fill(ctx, from, d, d.sectors*d.sector/from.sector)
+	notes := []string{}
 	if err == nil {
+		if from.sector == 512 {
+			notes = append(notes, awake(d, from)...)
+		}
 		err = d.Sync()
 	}
 	if err != nil {
 		return nil, err
 	}
-	notes := []string{}
 	if d.block {
 		if err := unix.IoctlSetInt(int(d.Fd()), unix.BLKRRPART, 0); err != nil {
 			notes = append(notes, "ядро не перечитало таблицу разделов: "+err.Error())

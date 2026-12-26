@@ -305,8 +305,8 @@ class Window(QMainWindow):
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(24)
         buttons = [("Снять образ диска", "Диск или разделы в сжатый архив .tib", self.take_image, QStyle.SP_DriveHDIcon),
-                   ("Записать архив на диск", "Восстановить диск, чтобы компьютер загрузился",
-                    lambda: self.choose(self.write_disk), QStyle.SP_ArrowDown),
+                   ("Записать архив на диск", "Из .tib, .tibx или .vhd, чтобы компьютер загрузился",
+                    lambda: self.choose(self.write_disk, IMAGES), QStyle.SP_ArrowDown),
                    ("Открыть архив", "Посмотреть и извлечь файлы из .tib и .tibx", self.choose, QStyle.SP_DialogOpenButton),
                    ("Копировать диск на диск", "Сразу на другой диск, без архива", self.clone_disk, QStyle.SP_DriveNetIcon),
                    ("Спасти плохо читаемый диск", "Побайтный образ через ddrescue, с картой", self.rescue_disk,
@@ -470,15 +470,22 @@ class Window(QMainWindow):
         if path:
             QTimer.singleShot(0, lambda: self.open_archive(path))
 
-    def choose(self, then=None):
+    def choose(self, then=None, images=""):
+        """images: маска образов дисков, если годятся и они; такой файл сразу идёт в запись на диск."""
         folder = self.settings.value("open_dir", "")
         if self.live:                    # в этом режиме разделы сами не подключаются
             folder = self.pick_store("На каком разделе лежит архив")
             if not folder:
                 return
-        path, _ = QFileDialog.getOpenFileName(self, "Открыть архив Acronis", folder,
-                                              "Архивы Acronis (*.tib *.tibx *.TIB *.TIBX);;Все файлы (*)")
-        if path:
+        mask = "Архивы Acronis (*.tib *.tibx *.TIB *.TIBX)"
+        if images:
+            mask = "Архивы и образы дисков (*.tib *.tibx *.TIB *.TIBX {};;{};;{}".format(images.split("(")[1], mask, images)
+        path, _ = QFileDialog.getOpenFileName(self, "Выберите архив или образ" if images else "Открыть архив Acronis", folder,
+                                              mask + ";;Все файлы (*)")
+        if images and os.path.splitext(path)[1].lower() in (".vhd", ".img", ".raw", ".dd"):
+            self.settings.setValue("open_dir", os.path.dirname(path))
+            self.clone_disk(path)
+        elif path:
             self.open_archive(path, then=then)
 
     def open_archive(self, path, password="", then=None, root=False):
@@ -914,8 +921,17 @@ class Window(QMainWindow):
             return
         self.with_root("disks", lambda helper, m: WriteDialog(self, helper, m["disks"]).run(), "Читается список дисков")
 
-    def clone_disk(self):
-        self.with_root("disks", lambda helper, m: CloneDialog(self, helper, m["disks"]).run(), "Читается список дисков")
+    def clone_disk(self, image=""):
+        """image: файл образа, который уже выбран источником."""
+        def show(helper, m):
+            w = CloneDialog(self, helper, m["disks"])
+            if image:
+                w.setWindowTitle("Записать образ на диск")
+                w.go.setText("Записать…")
+                w.add_image(os.path.abspath(image))
+            w.run()
+
+        self.with_root("disks", show, "Читается список дисков")
 
     def virtual_disk(self):
         self.with_root("disks", lambda helper, m: VirtualDialog(self, helper, m["disks"]).run(), "Читается список дисков")
@@ -1026,6 +1042,9 @@ def disk_title(d):
     return text + (", USB" if d["usb"] else "")
 
 
+IMAGES = "Образы дисков (*.vhd *.VHD *.img *.IMG *.raw *.dd)"
+
+
 class DiskDialog(QDialog):
     """Общее у окон снятия и записи: выбор диска и таблица его разделов."""
     title, columns = "", ()
@@ -1040,7 +1059,7 @@ class DiskDialog(QDialog):
         for d in disks:
             self.disk.addItem(disk_title(d))
         if self.images:
-            self.disk.addItem("Файл побайтного образа (.img, .vhd)…")
+            self.disk.addItem("Файл образа диска (.vhd, .img)…")
         self.disk.activated.connect(lambda: self.picked())
         self.form.addRow("Диск:", self.disk)
         self.table = QTreeWidget()
@@ -1069,14 +1088,18 @@ class DiskDialog(QDialog):
         if self.disk.currentIndex() == len(self.disks):
             path = self.pick_image()
             if path:
-                self.disks.append({"path": path, "model": "файл", "size": os.path.getsize(path), "serial": "", "usb": False,
-                                   "ro": False, "image": True, "parts": []})
-                self.disk.insertItem(len(self.disks) - 1, disk_title(self.disks[-1]))
-                self.disk.setCurrentIndex(len(self.disks) - 1)
+                self.add_image(path)
             elif self.disks:
                 self.disk.setCurrentIndex(0)
         if self.disks:
             self.changed()
+
+    def add_image(self, path):
+        """Файл образа в списке дисков, сразу выбранный."""
+        self.disks.append({"path": path, "model": "файл", "size": os.path.getsize(path), "serial": "", "usb": False,
+                           "ro": False, "image": True, "parts": []})
+        self.disk.insertItem(len(self.disks) - 1, disk_title(self.disks[-1]))
+        self.disk.setCurrentIndex(len(self.disks) - 1)
 
     def pick_image(self):
         folder = self.window.settings.value("save_dir", "")
@@ -1084,7 +1107,7 @@ class DiskDialog(QDialog):
             folder = self.window.pick_store("На каком разделе лежит образ")
             if not folder:
                 return ""
-        path, _ = QFileDialog.getOpenFileName(self, "Побайтный образ диска", folder, "Образы дисков (*.img *.vhd *.raw *.dd);;Все файлы (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Образ диска", folder, IMAGES + ";;Все файлы (*)")
         return path
 
     def save_name(self, title, ending, mask):
@@ -1155,11 +1178,15 @@ class TakeDialog(DiskDialog):
         self.turn += 1                   # ответ про диск, с которого уже ушли, не нужен
         turn = self.turn
         self.helper.request("scan", None, lambda m: turn == self.turn and self.filled(m),
-                            lambda m: turn == self.turn and self.note.setText("Диск не прочитан: " + m["msg"]),
+                            lambda m: turn == self.turn and self.note.setText("Диск не прочитан: " + explain(m["msg"])),
                             path=self.current()["path"])
 
     def filled(self, m):
         self.scanned = True
+        disk = self.current()
+        if disk.get("image") and disk["size"] != m["size"]:  # растущий VHD меньше диска, который в нём
+            disk["size"] = m["size"]
+            self.disk.setItemText(self.disk.currentIndex(), disk_title(disk))
         self.table.blockSignals(True)
         for p in m["parts"]:
             notes = [p["note"]] if p["note"] else []
@@ -1343,7 +1370,7 @@ class CloneDialog(TakeDialog):
             helper.close()
             return
         window.release(helper, disk, [], "", lambda: window.release(
-            helper, onto, [], "", lambda: write_to(window, helper, onto, "clone", "Диск скопирован", path=disk["path"])))
+            helper, onto, [], disk["path"] if disk.get("image") else "", lambda: write_to(window, helper, onto, "clone", "Диск скопирован", path=disk["path"])))
 
 
 class VirtualDialog(TakeDialog):

@@ -33,7 +33,7 @@
 %define _libexecdir /usr/libexec
 
 Name: acronis
-Version: 0.4
+Version: 0.5
 Release: alt1
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
@@ -137,6 +137,15 @@ wait $gotest
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.5-alt1
+- Dynamic VHD files (also from VirtualBox and Hyper-V) can be written to a disk
+  and taken into .tib. Before they were taken for a raw image and written as is.
+- VHDX, VDI, VMDK, QCOW2, differencing and damaged VHD files are refused.
+- intelppm and agp440 get their former start type back when Windows 2000, XP or
+  2003 prepared for VirtualBox is written to a disk.
+- Fixed: nbd devices were not released, on a busy disk the preparation of
+  Windows for VirtualBox could be skipped.
+
 * Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.4-alt1
 - Failing disks can be rescued with ddrescue: byte copy (VHD or raw) with a map
   of the disk, an interrupted rescue can be continued.

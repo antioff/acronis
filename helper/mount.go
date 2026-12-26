@@ -42,6 +42,7 @@ type nbd struct {
 	path string
 	dev  *os.File
 	done chan struct{}
+	err  error // чем кончился NBD_DO_IT; читать после done
 }
 
 // openNBD отдаёт ядру r как блочное устройство. Запись возможна, только если w не nil.
@@ -53,7 +54,16 @@ func openNBD(r io.ReaderAt, w io.WriterAt, size int64) (*nbd, error) {
 	if !exists("/sys/block/nbd0") {
 		exec.Command("modprobe", "nbd").Run()
 	}
-	for i := range 16 {
+	var fault error
+	for try, end := 0, time.Now().Add(30*time.Second); ; try++ {
+		i := try % 16
+		if i == 0 && try > 0 {
+			// Прежнее устройство освобождается не сразу, пока диски заняты.
+			if fault != nil || !exists("/sys/block/nbd0") || time.Now().After(end) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 		name := fmt.Sprintf("nbd%d", i)
 		if !exists("/sys/block/"+name) || exists("/sys/block/"+name+"/pid") {
 			continue
@@ -91,20 +101,33 @@ func openNBD(r io.ReaderAt, w io.WriterAt, size int64) (*nbd, error) {
 		sock := os.NewFile(uintptr(pair[0]), "nbd")
 		go serveNBD(sock, r, w)
 		go func() {
-			unix.IoctlSetInt(fd, nbdDoIt, 0)
+			n.err = unix.IoctlSetInt(fd, nbdDoIt, 0)
 			unix.IoctlSetInt(fd, nbdClearSock, 0)
 			unix.Close(pair[1])
 			sock.Close()
 			close(n.done)
 		}()
-		for range 50 { // размер появляется после начала обмена
+		// Размер появляется после начала обмена. Пока система сбрасывает на диск
+		// гигабайты только что записанного, это занимает и секунды.
+		over := false
+		for end := time.Now().Add(30 * time.Second); !over && time.Now().Before(end); {
 			if sysNum(name, "size") == size/512 && exists("/sys/block/"+name+"/pid") {
 				return n, nil
 			}
-			time.Sleep(20 * time.Millisecond)
+			select {
+			case <-n.done:
+				over = true
+			case <-time.After(20 * time.Millisecond):
+			}
 		}
 		n.close()
-		return nil, errors.New("устройство nbd не запустилось")
+		fault = errors.New("устройство nbd не запустилось")
+		if over && n.err != nil {
+			fault = fmt.Errorf("%w: %w", fault, n.err)
+		}
+	}
+	if fault != nil {
+		return nil, fault
 	}
 	return nil, errors.New("в ядре нет свободного устройства nbd")
 }
@@ -113,13 +136,14 @@ func (n *nbd) close() {
 	unix.IoctlSetInt(int(n.dev.Fd()), nbdDisconnect, 0)
 	select {
 	case <-n.done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 	}
 	n.dev.Close()
 }
 
 // serveNBD отвечает на запросы ядра.
 func serveNBD(sock *os.File, r io.ReaderAt, w io.WriterAt) {
+	defer sock.Close() // иначе ядро ждёт конца обмена и не отпускает устройство
 	var h [28]byte
 	be := binary.BigEndian
 	for {

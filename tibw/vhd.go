@@ -241,6 +241,109 @@ func IsFixedVHD(r io.ReaderAt, size int64) bool {
 	return vhdSum(b) == sum && int64(binary.BigEndian.Uint64(b[48:])) == size-512
 }
 
+// OpenVHD читает файл VHD размером length: фиксированный или растущий, своей или
+// чужой программы. nil без ошибки: в файле нет признаков VHD.
+func OpenVHD(r io.ReaderAt, length int64) (io.ReaderAt, int64, error) {
+	be, broken := binary.BigEndian, errors.New("файл VHD повреждён или не дописан")
+	read := func(off int64, n int) []byte {
+		b := make([]byte, n)
+		if k, _ := r.ReadAt(b, off); off < 0 || k < n {
+			return nil
+		}
+		return b
+	}
+	sum := func(b []byte, at int) bool {
+		have := be.Uint32(b[at:])
+		clear(b[at : at+4])
+		return vhdSum(b) == have
+	}
+	marked := false
+	var foot []byte
+	for _, off := range []int64{length - 512, 0} { // в начале у растущего лежит копия
+		if b := read(off, 512); b != nil && string(b[:8]) == "conectix" {
+			marked = true
+			if sum(b, 64) {
+				foot = b
+				break
+			}
+		}
+	}
+	if foot == nil {
+		if marked {
+			return nil, 0, broken
+		}
+		return nil, 0, nil
+	}
+	size, table := int64(be.Uint64(foot[48:])), int64(be.Uint64(foot[16:]))
+	if size <= 0 || size%512 != 0 || size > 1<<50 {
+		return nil, 0, broken
+	}
+	switch be.Uint32(foot[60:]) {
+	case 2:
+		if size > length-512 {
+			return nil, 0, broken
+		}
+		return io.NewSectionReader(r, 0, size), size, nil
+	case 3:
+	case 4:
+		return nil, 0, errors.New("это разностный VHD (снимок состояния машины): без основного диска он неполон. Удалите снимки в VirtualBox или склонируйте диск в новый VHD")
+	default:
+		return nil, 0, errors.New("неизвестный вид VHD")
+	}
+	head := read(table, 1024)
+	if head == nil || string(head[:8]) != "cxsparse" || !sum(head, 36) {
+		return nil, 0, broken
+	}
+	block, count, at := int64(be.Uint32(head[32:])), int64(be.Uint32(head[28:])), int64(be.Uint64(head[16:]))
+	if block < 512 || block&(block-1) != 0 || count < (size+block-1)/block || at < 0 || at > length || count*4 > length-at {
+		return nil, 0, broken
+	}
+	count = (size + block - 1) / block
+	raw := read(at, int(count*4))
+	if raw == nil {
+		return nil, 0, broken
+	}
+	v := &grown{r: r, size: size, block: block, skip: (block/512/8 + 511) / 512 * 512, bat: make([]uint32, count)}
+	if v.skip == 0 {
+		v.skip = 512
+	}
+	for i := range v.bat {
+		v.bat[i] = be.Uint32(raw[4*i:])
+		// обрезанный файл виден сразу, а не посреди записи на диск
+		if b := int64(v.bat[i]); v.bat[i] != 0xffffffff && b*512+v.skip+min(block, size-int64(i)*block) > length {
+			return nil, 0, broken
+		}
+	}
+	return v, size, nil
+}
+
+// grown: содержимое готового растущего VHD.
+type grown struct {
+	r                 io.ReaderAt
+	size, block, skip int64 // skip: карта секторов перед данными блока
+	bat               []uint32
+}
+
+func (v *grown) ReadAt(p []byte, off int64) (n int, err error) {
+	if off < 0 {
+		return 0, errors.New("неверное смещение")
+	}
+	for len(p) > 0 {
+		if off >= v.size {
+			return n, io.EOF
+		}
+		in := off % v.block
+		k := min(int64(len(p)), v.block-in, v.size-off)
+		if at := v.bat[off/v.block]; at == 0xffffffff {
+			clear(p[:k])
+		} else if m, err := v.r.ReadAt(p[:k], int64(at)*512+v.skip+in); int64(m) < k {
+			return n + m, err
+		}
+		p, off, n = p[k:], off+k, n+int(k)
+	}
+	return n, nil
+}
+
 // MakeFixedVHD превращает побайтный образ f диска в size байт в VHD: дописывает
 // концовку. Уже дописанная остаётся как была.
 func MakeFixedVHD(f *os.File, size int64) error {

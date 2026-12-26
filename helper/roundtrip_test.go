@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -201,14 +202,55 @@ func TestVHD(t *testing.T) {
 		t.Fatal("прочиталось другое", err)
 	}
 	v.Close()
+	// готовый файл открывается как диск
+	d, err := openDevice(path, os.O_RDONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(got)
+	if n, err := d.ReadAt(got, 0); err != nil || n != size || d.sectors*512 != size || !bytes.Equal(got, want) {
+		t.Fatal("как диск прочиталось другое", err)
+	}
+	if n, err := d.ReadAt(got[:1024], size-512); n != 512 || err != io.EOF {
+		t.Fatal("за концом диска", n, err)
+	}
+	d.Close()
+	if _, err := openDevice(path, os.O_RDWR); err == nil {
+		t.Fatal("VHD открылся для записи")
+	}
 	b, _ := os.ReadFile(path)
+	// испорченные и чужие файлы не принимаются за побайтный образ
+	refuse := func(name, want string, b []byte) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openDevice(p, os.O_RDONLY); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatal(name, err)
+		}
+	}
+	refuse("cut.vhd", "повреждён", b[:len(b)-4<<20])
+	bad := bytes.Clone(b)
+	bad[512+30] ^= 1
+	refuse("head.vhd", "повреждён", bad)
+	bad = bytes.Clone(b)
+	bad[100], bad[len(bad)-512+100] = 1, 1
+	refuse("foot.img", "повреждён", bad)
+	refuse("zero.vhd", "нет заголовка", make([]byte, 1<<20))
+	diff := bytes.Clone(b[:512])
+	binary.BigEndian.PutUint32(diff[60:], 4)
+	binary.BigEndian.PutUint32(diff[64:], binary.BigEndian.Uint32(diff[64:])-1)
+	refuse("diff.vhd", "разностный", append(diff, make([]byte, 4096)...))
+	refuse("a.vhdx", "VHDX", append([]byte("vhdxfile"), make([]byte, 4096)...))
+	refuse("a.vdi", "VDI", append(append(make([]byte, 64), 0x7f, 0x10, 0xda, 0xbe), make([]byte, 4096)...))
 	if len(b) > 75<<20 || !bytes.Equal(b[:512], b[len(b)-512:]) || binary.BigEndian.Uint32(b[512+28:]) != 51 {
 		t.Fatal("заголовки", len(b))
 	}
 }
 
-// Реестр: новые ключи и значения находятся, прежние на месте.
-func TestHive(t *testing.T) {
+// newHive: пустой реестр с одним корневым ключом.
+func newHive() *hive {
 	h := &hive{b: make([]byte, hiveBase)}
 	copy(h.b, "regf")
 	le.PutUint32(h.b[24:], 5)
@@ -222,6 +264,98 @@ func TestHive(t *testing.T) {
 	at := h.put(sk)
 	le.PutUint32(nk[44:], at)
 	le.PutUint32(h.b[36:], h.put(nk))
+	return h
+}
+
+// intelppm и agp440: виртуализация выключает и запоминает, запись на диск
+// возвращает прежнее значение, а не просто включает.
+func TestPark(t *testing.T) {
+	const none = 99 // ключа нет
+	type pair [2]uint32
+	run := func(name string, before, want pair, change func(h *hive, set, services uint32), names string) {
+		t.Helper()
+		h := newHive()
+		must := func(k uint32, err error) uint32 {
+			t.Helper()
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			return k
+		}
+		set := must(h.create(h.root(), "ControlSet001"))
+		services := must(h.create(set, "Services"))
+		must(h.create(set, "Control"))
+		for i, d := range parked {
+			if before[i] != none {
+				must(0, h.set(must(h.create(services, d.name)), "Start", before[i]))
+			}
+		}
+		change(h, set, services)
+		got, err := unpark(h, set, services)
+		if err != nil || strings.Join(got, " ") != names {
+			t.Fatal(name, got, err)
+		}
+		if again, err := unpark(h, set, services); err != nil || len(again) > 0 {
+			t.Fatal(name, "второй раз", again, err)
+		}
+		for i, d := range parked {
+			k, ok, _ := h.key(services, d.name)
+			if n, _ := h.dword(k, "Start"); ok != (want[i] != none) || ok && n != want[i] {
+				t.Fatal(name, d.name, ok, n)
+			}
+		}
+	}
+	virtual := func(h *hive, set, services uint32) {
+		if err := oldSet(h, set, services); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range parked {
+			if k, ok, _ := h.key(services, d.name); ok {
+				if n, _ := h.dword(k, "Start"); n != disabled {
+					t.Fatal("не выключен", d.name)
+				}
+			}
+		}
+	}
+	twice := func(h *hive, set, services uint32) { virtual(h, set, services); virtual(h, set, services) }
+	run("как было", pair{1, 0}, pair{1, 0}, virtual, "intelppm agp440")
+	run("другие значения", pair{3, 1}, pair{3, 1}, virtual, "intelppm agp440")
+	run("были выключены", pair{4, 0}, pair{4, 0}, virtual, "agp440")
+	run("ключа нет", pair{none, 0}, pair{none, 0}, virtual, "agp440")
+	run("дважды", pair{1, 4}, pair{1, 4}, twice, "intelppm")
+	run("не виртуализировалась", pair{4, 4}, pair{4, 4}, func(*hive, uint32, uint32) {}, "")
+	// версия 0.4: пометок нет, решает устройство в Enum
+	old := func(enum bool, more ...func(h *hive, set, services uint32)) func(h *hive, set, services uint32) {
+		return func(h *hive, set, services uint32) {
+			if enum {
+				k := h.root()
+				for _, n := range []string{"ControlSet001", "Enum", "ACPI", "GenuineIntel_-_x86", "_0"} {
+					var err error
+					if k, err = h.create(k, n); err != nil {
+						t.Fatal(err)
+					}
+				}
+				h.set(k, "Service", "intelppm")
+			}
+			virtual(h, set, services)
+			for _, d := range parked { // как в 0.4: прежнее значение не записано
+				k, _, _ := h.key(services, d.name)
+				v, _ := h.value(k, parkedName)
+				copy(v[20:], "Zzzz")
+			}
+			for _, f := range more {
+				f(h, set, services)
+			}
+		}
+	}
+	run("0.4", pair{1, 0}, pair{1, 4}, old(true), "intelppm")
+	run("0.4 без устройства", pair{1, 0}, pair{4, 4}, old(false), "")
+	run("0.4, потом новая", pair{1, 0}, pair{1, 4}, old(true, virtual), "intelppm")
+}
+
+// Реестр: новые ключи и значения находятся, прежние на месте.
+func TestHive(t *testing.T) {
+	h := newHive()
 	for i := range 1300 { // больше, чем входит в один список
 		k, err := h.create(h.root(), fmt.Sprintf("Key%d", i*7919%1300))
 		if err == nil {

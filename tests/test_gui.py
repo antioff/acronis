@@ -336,6 +336,41 @@ wait()
 assert "Машина VirtualBox готова" in said[0][1], said
 machine(os.path.join(TMP, "vm.vbox"), os.path.join(TMP, "vm.vhd"))
 
+# Обратно: растущий VHD записывается на диск той же кнопкой, что и архив.
+with open(third, "wb") as f:
+    f.write(b"\x5a" * (os.path.getsize(img) + (4 << 20)))
+get, ae.QFileDialog.getOpenFileName = ae.QFileDialog.getOpenFileName, lambda *a, **k: (os.path.join(TMP, "vm.vhd"), "")
+said.clear()
+boxes.clear()
+answer.value = ae.QMessageBox.Yes
+ae.run = answer
+win.choose(win.write_disk, ae.IMAGES)
+ae.QFileDialog.getOpenFileName = get
+w = dialog(ae.CloneDialog)
+until(lambda: w.scanned)
+assert w.current()["size"] == os.path.getsize(third) and ae.human(os.path.getsize(third)) in w.disk.currentText(), w.disk.currentText()
+w.target.setCurrentIndex(w.target.findData(third))
+w.refresh()
+assert w.go.isEnabled()
+shot(w, "vhd")
+w.accept()
+until(lambda: said)
+wait()
+ae.run = real_run
+assert "Диск скопирован" in said[0][1] and third in boxes[0] and "vm.vhd" in boxes[0], (said, boxes)
+said.clear()
+win.take_image()
+w = dialog(ae.TakeDialog)
+pick(w, third)
+until(lambda: w.scanned)
+w.path.setText(os.path.join(TMP, "fromvhd.tib"))
+w.accept()
+until(lambda: said)
+wait()
+win.open_archive(os.path.join(TMP, "fromvhd.tib"))
+wait()
+assert contents(extract(win.extract_all)[0]) == contents(first), "файлы из VHD другие"
+
 # Спасение: сбойное место, остановка раньше времени, продолжение по карте.
 bad = os.path.join(TMP, "bad.map")
 size = os.path.getsize(img)
