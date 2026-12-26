@@ -15,6 +15,7 @@ mkdir -p "$top/bin" "$TMP/SRPMS"
 git archive HEAD | tar -C "$top" -x
 
 echo "== Go в $P11"
+hsh --number=0 --initroot-only --apt-config="$HOME/apt/apt.conf.p11.x86_64" "$P11"
 hsh-install --number=0 "$P11" golang >/dev/null
 tar -C "$top" -cf "$P11/chroot/.in/src.tar" .
 cat > "$P11/chroot/.in/go386.sh" <<'X'
