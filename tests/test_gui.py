@@ -131,6 +131,7 @@ for system in ("windows", "linux", "macos"):
 open_ok("windows-whole-disk.tib")
 part = next(win.tree.topLevelItem(i) for i in range(win.tree.topLevelItemCount())
             if any(d["files"] and d["part"] == win.tree.topLevelItem(i).data(0, ae.ROLE)["part"] for d in win.disks))
+number = part.data(0, ae.ROLE)["part"]      # строка дерева исчезнет вместе с архивом
 rows = children(part)
 folder = next(r for r in rows if r.data(0, ae.ROLE)["k"] == "dir" and children(r))
 win.tree.clearSelection()
@@ -185,7 +186,7 @@ win.open_archive(victim)
 wait()
 img = victim
 said.clear()
-win.save_image(part.data(0, ae.ROLE)["part"])
+win.save_image(number)
 wait()
 assert "уже есть" in said[0][1] and digest(victim) == sum_before, said
 

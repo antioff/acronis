@@ -89,9 +89,11 @@ cp -p untib/NOTICE NOTICE.untib
 %check
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local
 export GOCACHE=$PWD/.gocache GOPATH=$PWD/.gopath
-(cd untib && go vet ./cmd/acronis-extract-helper && go test ./...)
+# проверки untib и окна независимы и идут одновременно
+(cd untib && go vet ./cmd/acronis-extract-helper && go test ./...) & gotest=$!
 export PYTHONDONTWRITEBYTECODE=1 ACRONIS_EXTRACT_HELPER=$PWD/bin/helper
 python3 tests/test_gui.py untib/testdata/fixtures
+wait $gotest
 
 %files
 %doc README.md LICENSE LICENSE.untib NOTICE.untib untib/TIB_FORMAT.md untib/TIBX_FORMAT.md
