@@ -221,7 +221,7 @@ class Window(QMainWindow):
                               None, "Сохранить диск или раздел целиком в файл .img")
         self.a_take = action("С&нять образ диска…", ("drive-harddisk", QStyle.SP_DriveHDIcon), self.take_image,
                              "Ctrl+N", "Снять диск или его разделы в архив .tib")
-        self.a_write = action("За&писать на диск…", ("media-record", QStyle.SP_ArrowDown), self.write_disk,
+        self.a_write = action("&Восстановить образ…", ("media-record", QStyle.SP_ArrowDown), self.write_disk,
                               None, "Восстановить диск из открытого архива")
         self.a_clone = action("&Копировать диск на диск…", ("edit-copy", QStyle.SP_DriveHDIcon), self.clone_disk,
                               None, "Скопировать диск на другой диск сразу, без архива")
@@ -305,7 +305,7 @@ class Window(QMainWindow):
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(24)
         buttons = [("Снять образ диска", "Диск или разделы в сжатый архив .tib", self.take_image, QStyle.SP_DriveHDIcon),
-                   ("Записать архив на диск", "Из .tib, .tibx или .vhd, чтобы компьютер загрузился",
+                   ("Восстановить образ", "Из .tib, .tibx или .vhd, чтобы компьютер загрузился",
                     lambda: self.choose(self.write_disk, IMAGES), QStyle.SP_ArrowDown),
                    ("Открыть архив", "Посмотреть и извлечь файлы из .tib и .tibx", self.choose, QStyle.SP_DialogOpenButton),
                    ("Копировать диск на диск", "Сразу на другой диск, без архива", self.clone_disk, QStyle.SP_DriveNetIcon),
@@ -926,7 +926,7 @@ class Window(QMainWindow):
         def show(helper, m):
             w = CloneDialog(self, helper, m["disks"])
             if image:
-                w.setWindowTitle("Записать образ на диск")
+                w.setWindowTitle("Восстановить образ")
                 w.go.setText("Записать…")
                 w.add_image(os.path.abspath(image))
             w.run()
@@ -1278,7 +1278,7 @@ class TakeDialog(DiskDialog):
 
 class WriteDialog(DiskDialog):
     """Запись открытого архива на диск."""
-    title = "Записать архив на диск"
+    title = "Восстановить образ"
     columns = ("Раздел", "Размер", "Подключён")
 
     def build(self):

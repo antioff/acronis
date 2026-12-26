@@ -34,7 +34,7 @@
 
 Name: acronis
 Version: 0.5
-Release: alt1
+Release: alt2
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
 # untib, acronis-tib, tib-recover: MIT; klauspost/compress, golang.org/x: BSD
@@ -137,6 +137,10 @@ wait $gotest
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sun Dec 27 2026 antioff <nobody@altlinux.org> 0.5-alt2
+- The button, menu item and window that write an archive or an image to a disk
+  are now called "Restore image" (in Russian).
+
 * Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.5-alt1
 - Dynamic VHD files (also from VirtualBox and Hyper-V) can be written to a disk
   and taken into .tib. Before they were taken for a raw image and written as is.
