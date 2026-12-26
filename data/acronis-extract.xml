@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-acronis-tib">
+    <comment>Acronis backup archive (TIB)</comment>
+    <comment xml:lang="ru">Архив Acronis (TIB)</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.tib"/>
+  </mime-type>
+  <mime-type type="application/x-acronis-tibx">
+    <comment>Acronis backup archive (TIBX)</comment>
+    <comment xml:lang="ru">Архив Acronis (TIBX)</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.tibx"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,107 @@
+# acronis-extract.spec - viewer and extractor of Acronis backup archives
+# (.tib and .tibx) with a window, packaged for ALT Linux p11 (AltLinux).
+#
+# NOTE (ASCII header): rpmbuild in ALT checks the beginning of a spec file
+# and refuses it ("does not appear to be a specfile") when it contains
+# non-ASCII bytes. This English header is therefore kept longer than 1 KiB
+# and all detailed comments in Russian follow below it. Do not shorten it
+# and do not put Russian text above the line of dashes.
+#
+# Package summary: a PyQt6 window that opens Acronis True Image and Acronis
+# Cyber Protect archives read-only, shows the files of every backup in the
+# chain, searches, extracts files and folders, saves a disk or a partition
+# as a raw image and verifies checksums. The formats are read by untib
+# (https://github.com/atdt/untib, MIT), its command line tool is included.
+# No Acronis code or files are used, the project is not affiliated with
+# Acronis.
+#
+# Sources: untib/ is the upstream tree at the commit in untib.commit,
+# vendor/ holds the Go modules (go mod vendor). The build needs no network.
+#
+# Build: ~/aflinux/git/RPM/build-gear.sh acronis-extract (hasher p11).
+# Update: ./update-sources.sh [-c]. Maintainer notes: README.md.
+# -------------------------------------------------------------------------
+# Окно (gui/) запускает помощника (helper/main.go) и общается с ним строками
+# JSON. Помощник собирается внутри дерева untib: internal/tib доступен только
+# оттуда. Сам untib не правится.
+
+Name: acronis-extract
+Version: 0.1
+Release: alt1
+Summary: Viewer and extractor of Acronis archives (.tib, .tibx)
+Summary(ru_RU.UTF-8): Просмотр архивов Acronis (.tib, .tibx) и извлечение файлов
+# untib, acronis-tib, tib-recover: MIT; klauspost/compress, golang.org/x: BSD
+License: MIT and BSD-3-Clause and Apache-2.0
+Group: Archiving/Backup
+Url: https://github.com/atdt/untib
+Packager: antioff <nobody@altlinux.org>
+
+Source0: %name-%version.tar
+Source1: untib-%version.tar
+Source2: vendor-%version.tar
+
+BuildRequires(pre): rpm-build-python3
+BuildRequires: golang
+# для %%check: окно проверяется без экрана
+BuildRequires: python3-module-PyQt6 fonts-ttf-dejavu
+Requires: icon-theme-hicolor
+
+%description
+A window for Acronis backup archives (.tib and .tibx). It shows the files of
+file-level backups and of NTFS, FAT and exFAT partitions in disk images, for
+every backup in an incremental chain, extracts files and folders, saves a disk
+or a partition as a raw image and verifies the archive. Split and encrypted
+archives are supported. Archives are opened read-only. The command line tool
+untib is included. Not affiliated with Acronis.
+
+%description -l ru_RU.UTF-8
+Окно для резервных копий Acronis (.tib и .tibx). Показывает файлы в копиях
+файлов и папок и в образах дисков (разделы NTFS, FAT, exFAT) для каждой копии
+в цепочке, извлекает файлы и папки, сохраняет диск или раздел в файл образа,
+проверяет архив. Понимает архивы из нескольких частей и зашифрованные (нужен
+пароль). Архивы открываются только на чтение. В пакете есть и команда untib.
+С компанией Acronis программа не связана.
+
+%prep
+%setup -a1 -a2
+mv vendor untib/
+mkdir untib/cmd/acronis-extract-helper
+cp helper/main.go untib/cmd/acronis-extract-helper/
+sed -i 's|@VERSION@|%version|; s|@HELPER@|%_libexecdir/%name/helper|' gui/acronis_extract.py
+
+%build
+export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local
+export GOCACHE=$PWD/.gocache GOPATH=$PWD/.gopath
+cd untib
+go build -trimpath -ldflags "-X main.version=git.$(head -c 7 ../untib.commit)" -o ../bin/untib ./cmd/untib
+go build -trimpath -o ../bin/helper ./cmd/acronis-extract-helper
+
+%install
+install -Dpm755 bin/untib %buildroot%_bindir/untib
+install -Dpm755 bin/helper %buildroot%_libexecdir/%name/helper
+install -Dpm755 gui/acronis_extract.py %buildroot%_bindir/%name
+install -Dpm644 data/%name.desktop %buildroot%_desktopdir/%name.desktop
+install -Dpm644 data/%name.xml %buildroot%_datadir/mime/packages/%name.xml
+install -Dpm644 data/%name.svg %buildroot%_iconsdir/hicolor/scalable/apps/%name.svg
+cp -p untib/LICENSE LICENSE.untib
+cp -p untib/NOTICE NOTICE.untib
+
+%check
+export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local
+export GOCACHE=$PWD/.gocache GOPATH=$PWD/.gopath
+(cd untib && go vet ./cmd/acronis-extract-helper && go test ./...)
+export PYTHONDONTWRITEBYTECODE=1 ACRONIS_EXTRACT_HELPER=$PWD/bin/helper
+python3 tests/test_gui.py untib/testdata/fixtures
+
+%files
+%doc README.md LICENSE LICENSE.untib NOTICE.untib untib/TIB_FORMAT.md untib/TIBX_FORMAT.md
+%_bindir/%name
+%_bindir/untib
+%_libexecdir/%name
+%_desktopdir/%name.desktop
+%_datadir/mime/packages/%name.xml
+%_iconsdir/hicolor/scalable/apps/%name.svg
+
+%changelog
+* Sat Dec 26 2026 antioff <nobody@altlinux.org> 0.1-alt1
+- Initial build for p11 (AltLinux): own window over untib a1ab93b.
