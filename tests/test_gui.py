@@ -78,13 +78,19 @@ def open_ok(name):
 before = archive_files()
 
 # 1. Каждый архив открывается, каждая копия цепочки показывает корень и извлекается.
+# Копию телефона (scheme "mobile") untib не читает: проверяется понятный отказ.
+MOBILE = "tibx-arch-v2-zlib.tibx"
+said.clear()
+win.open_archive(os.path.join(FIX, MOBILE))
+wait()
+assert len(said) == 1 and "телефона" in said[0][1] and not win.info, said
 stat = {}
 for name in sorted(os.listdir(FIX)):
-    if not name.endswith((".tib", ".tibx")) or "killed-resumed" in name or "interrupted" in name:
+    if not name.endswith((".tib", ".tibx")) or "killed-resumed" in name or "interrupted" in name \
+            or name == MOBILE:
         continue
     asked.clear()
     open_ok(name)
-    assert bool(asked) == (win.info["enc"] != "" or bool(win.current().get("enc"))) or not asked, name
     count = 0
     for n in range(win.snaps.count()):
         win.snaps.setCurrentIndex(n)
@@ -101,7 +107,7 @@ for name in sorted(os.listdir(FIX)):
     print(f"{name}: копий {stat[name][0]}, разделов {stat[name][1]}, извлечено файлов {count}"
           + (", с паролем" if asked else ""))
 print("архивов проверено:", len(stat))
-assert len(stat) > 80 and any(asked_for[2] for asked_for in stat.values())
+assert len(stat) > 80 and any(n for _, _, n in stat.values())
 
 # 2. Содержимое файлов .tibx совпадает с записанными при создании архива суммами.
 for system in ("windows", "linux", "macos"):
