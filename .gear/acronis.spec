@@ -74,9 +74,9 @@ affiliated with Acronis.
 %setup -a1 -a2
 mv vendor untib/
 mkdir untib/cmd/acronis-helper
-cp -r ext untib/internal/
+cp helper/*.go untib/cmd/acronis-helper/
+cp -r ext used tibw untib/internal/
 patch -d untib -p1 < patches/untib-ext.patch
-cp helper/main.go untib/cmd/acronis-helper/
 sed -i 's|@VERSION@|%version|; s|@HELPER@|%_libexecdir/%name/helper|' gui/acronis.py
 
 %build

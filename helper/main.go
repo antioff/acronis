@@ -7,7 +7,8 @@
 //	{"id":N,"ev":"done"} запрос выполнен
 //	{"id":N,"ev":"error","msg":"..."} запрос не выполнен
 //
-// Запросы: open, list, search, extract, image, verify; они выполняются по
+// Запросы: open, list, search, extract, image, verify, а для дисков (disks.go)
+// disks, scan, backup, release, restore; они выполняются по
 // очереди. cancel прерывает текущий сразу. Конец stdin завершает программу.
 // Пароль приходит через stdin: в списке процессов его не видно.
 //
@@ -52,6 +53,10 @@ type request struct {
 	Limit    int    `json:"limit"`
 	Items    []part `json:"items"`
 	Dest     string `json:"dest"`
+	Parts    []int  `json:"parts"`
+	Level    int    `json:"level"`
+	Split    int64  `json:"split"`
+	Confirm  string `json:"confirm"`
 }
 
 type msg map[string]any
@@ -458,8 +463,13 @@ func main() {
 		for {
 			line, err := in.ReadBytes('\n')
 			var r request
-			if err != nil {
-				os.Exit(0)
+			if err != nil { // окно закрыто: прервать работу, недописанный архив удаляется
+				mu.Lock()
+				cancelled = int(^uint(0) >> 1)
+				stop()
+				mu.Unlock()
+				close(requests)
+				return
 			}
 			if err := json.Unmarshal(line, &r); err != nil {
 				send(msg{"id": 0, "ev": "error", "msg": err.Error()})
@@ -478,6 +488,7 @@ func main() {
 	s := &session{}
 	ops := map[string]func(context.Context, request) (msg, error){
 		"open": s.open, "list": s.list, "search": s.search, "extract": s.extract, "image": s.image, "verify": s.verify,
+		"disks": s.disks, "scan": s.scan, "backup": s.backup, "release": s.release, "restore": s.restore,
 	}
 	for r := range requests {
 		ctx, cancel := context.WithCancel(context.Background())
