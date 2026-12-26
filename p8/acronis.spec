@@ -44,6 +44,7 @@ sed -i 's|@VERSION@|%version|; s|@HELPER@|%_libexecdir/%name/helper|' gui/acroni
 
 %install
 install -Dpm755 bin/untib %buildroot%_bindir/untib
+ln -s untib %buildroot%_bindir/%name-cli
 install -Dpm755 bin/helper %buildroot%_libexecdir/%name/helper
 install -Dpm755 gui/acronis.py %buildroot%_bindir/%name
 install -Dpm644 data/%name.desktop %buildroot%_desktopdir/%name.desktop
@@ -59,6 +60,7 @@ python3 tests/test_gui.py untib/testdata/fixtures
 %files
 %doc README.md LICENSE LICENSE.untib NOTICE.untib
 %_bindir/%name
+%_bindir/%name-cli
 %_bindir/untib
 %_libexecdir/%name
 %_desktopdir/%name.desktop

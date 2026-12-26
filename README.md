@@ -26,8 +26,9 @@ Acronis принадлежит его владельцу и указывает �
 - превращает диск ПК или архив в готовую машину VirtualBox (VHD и файл `.vbox`);
 - показывает и извлекает файлы из архивов `.tib` и `.tibx`, в том числе сделанных Acronis.
 
-В пакете две программы: `acronis` (окно) и `untib` (командная строка, только чтение
-архивов).
+В пакете две программы: `acronis` (окно) и `acronis-cli` (командная строка, только чтение
+архивов; это ссылка на `untib`, работают оба имени). Второе название программы: acrofal,
+так она подписана в меню загрузки ISO.
 
 ### Файловые системы
 
@@ -151,27 +152,27 @@ acronis /путь/архив.tibx
 ```
 
 ```bash
-untib list архив.tib "*.docx"
+acronis-cli list архив.tib "*.docx"
 ```
 
 ```bash
-untib extract архив.tib C:/Users/Иван/Documents -d восстановлено
+acronis-cli extract архив.tib C:/Users/Иван/Documents -d восстановлено
 ```
 
 ```bash
-untib rebuild -partition 2 архив.tibx раздел.img
+acronis-cli rebuild -partition 2 архив.tibx раздел.img
 ```
 
-Пароль для `untib` лучше вводить по запросу: переданный ключом `-password` виден в
+Пароль для `acronis-cli` лучше вводить по запросу: переданный ключом `-password` виден в
 списке процессов.
 
 ### Быстрые команды
 
 | Что | Команда |
 |---|---|
-| Что за архив, копии, разделы | `untib info архив.tib` |
-| Проверить целостность | `untib verify архив.tib` |
-| Все ключи | `untib extract -h` |
+| Что за архив, копии, разделы | `acronis-cli info архив.tib` |
+| Проверить целостность | `acronis-cli verify архив.tib` |
+| Все ключи | `acronis-cli extract -h` |
 | Версии | `acronis --version`, `untib version` |
 
 ### Что проверено

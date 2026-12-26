@@ -34,7 +34,7 @@
 
 Name: acronis
 Version: 0.5
-Release: alt2
+Release: alt3
 Summary: Disk imaging to Acronis .tib archives, restore and file extraction (.tib, .tibx)
 Summary(ru_RU.UTF-8): Образы дисков в архивах Acronis (.tib, .tibx): снятие, запись, извлечение файлов
 # untib, acronis-tib, tib-recover: MIT; klauspost/compress, golang.org/x: BSD
@@ -106,6 +106,7 @@ go build -trimpath -o ../bin/helper ./cmd/acronis-helper
 
 %install
 install -Dpm755 bin/untib %buildroot%_bindir/untib
+ln -s untib %buildroot%_bindir/%name-cli
 install -Dpm755 bin/helper %buildroot%_libexecdir/%name/helper
 install -Dpm755 gui/acronis.py %buildroot%_bindir/%name
 install -Dpm644 data/%name.desktop %buildroot%_desktopdir/%name.desktop
@@ -129,6 +130,7 @@ wait $gotest
 %files
 %doc README.md LICENSE LICENSE.untib NOTICE.untib untib/TIB_FORMAT.md untib/TIBX_FORMAT.md
 %_bindir/%name
+%_bindir/%name-cli
 %_bindir/untib
 %_libexecdir/%name
 %_desktopdir/%name.desktop
@@ -137,6 +139,9 @@ wait $gotest
 %_iconsdir/hicolor/scalable/apps/%name.svg
 
 %changelog
+* Sun Dec 27 2026 antioff <nobody@altlinux.org> 0.5-alt3
+- acronis-cli: console program, a link to untib.
+
 * Sun Dec 27 2026 antioff <nobody@altlinux.org> 0.5-alt2
 - The button, menu item and window that write an archive or an image to a disk
   are now called "Restore image" (in Russian).
