@@ -29,6 +29,9 @@
 #
 # До 0.2 пакет назывался acronis-extract.
 
+# the same path in p11 and p8: the boot menu item of the ISO starts live-x from it
+%define _libexecdir /usr/libexec
+
 Name: acronis
 Version: 0.4
 Release: alt1
